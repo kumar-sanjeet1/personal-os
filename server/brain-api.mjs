@@ -66,20 +66,27 @@ const store = {
 function send(res, status, body) {
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
-    "access-control-allow-origin": BRAIN_ALLOWED_ORIGIN,
+    "access-control-allow-origin": responseOrigin(res),
     "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
     "access-control-allow-headers": "content-type,authorization,mcp-protocol-version",
+    vary: "Origin",
   });
   res.end(JSON.stringify(body, null, 2));
 }
 
 function sendEmpty(res, status) {
   res.writeHead(status, {
-    "access-control-allow-origin": BRAIN_ALLOWED_ORIGIN,
+    "access-control-allow-origin": responseOrigin(res),
     "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
     "access-control-allow-headers": "content-type,authorization,mcp-protocol-version",
+    vary: "Origin",
   });
   res.end();
+}
+
+function responseOrigin(res) {
+  const origin = res.req?.headers.origin;
+  return origin && BRAIN_ALLOWED_ORIGINS.has(origin) ? origin : [...BRAIN_ALLOWED_ORIGINS][0];
 }
 
 async function json(req) {
