@@ -18,26 +18,59 @@ Run the local Brain service separately:
 npm run brain
 ```
 
-To show direct outside updates inside the PWA, create `.env.local` from
-`.env.example` before starting Vite. The dashboard polls the local Brain API and
-mirrors in-app task actions and chat captures through the same audited service.
+Create `.env.local` from `.env.example` before starting Vite. The PWA uses
+Supabase for app state and the local Brain API for AI drafts.
+
+## OpenClaw machine shortcuts
+
+After cloning the repository on the OpenClaw machine:
+
+```bash
+npm run openclaw:bootstrap
+$EDITOR .env.openclaw
+npm run openclaw:start
+```
+
+In a second terminal:
+
+```bash
+npm run openclaw:verify
+npm run openclaw:register
+```
+
+For later deploys, push your changes and run:
+
+```bash
+npm run openclaw:update
+```
+
+`openclaw:verify` checks health, HTTP authentication, MCP initialization, MCP
+tool discovery, and a real MCP tool call. It currently prints a
+`storage=memory-prototype` warning because external Brain state is not durable
+until the repository functions move to Supabase. Set `ORBIT_REQUIRE_PRODUCTION=1`
+in `.env.openclaw` after that migration to turn the warning into a deployment
+gate.
 
 ## External task mutations
 
-Tasks do not have to be updated manually through the PWA. Any trusted client can
-use the Brain API, and each mutation writes an append-only event.
+Tasks do not have to be updated manually through the PWA. Any trusted local
+client can use the Brain API. Set `BRAIN_TOKEN` and include it on every private
+request:
 
 ```bash
 curl -X POST http://localhost:8787/api/tasks \
   -H 'content-type: application/json' \
+  -H "authorization: Bearer $BRAIN_TOKEN" \
   -d '{"title":"Review Trip Mini pricing","stream":"business","project":"trip-mini"}'
 
 curl -X PATCH http://localhost:8787/api/tasks/task-trip-mini-recovery \
   -H 'content-type: application/json' \
+  -H "authorization: Bearer $BRAIN_TOKEN" \
   -d '{"status":"done","note":"Validated the recovery path from an external agent"}'
 
 curl -X POST http://localhost:8787/api/brain/chat \
   -H 'content-type: application/json' \
+  -H "authorization: Bearer $BRAIN_TOKEN" \
   -d '{"message":"Postpone my gym workout to tomorrow because my shoulder needs rest"}'
 ```
 
@@ -47,10 +80,11 @@ MCP-compatible tools can connect to:
 http://localhost:8787/mcp
 ```
 
-The reference Brain service is intentionally model-agnostic and uses an
-in-memory repository for local development. Replace its repository functions
-with Supabase queries after applying `supabase/schema.sql`; preserve the HTTP
-and MCP contracts.
+The Brain service is model-agnostic and its MCP endpoint now supports
+Streamable HTTP initialization and tool results. Its repository is still
+in-memory for local development. Replace those repository functions with
+Supabase queries after applying `supabase/schema.sql`; preserve the HTTP and MCP
+contracts.
 
 ## OpenClaw production handoff
 

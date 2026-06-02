@@ -2,7 +2,16 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 
 const port = Number(process.env.BRAIN_PORT || 8787);
+const host = process.env.BRAIN_HOST || "127.0.0.1";
+const BRAIN_TOKEN = process.env.BRAIN_TOKEN || "";
+const BRAIN_ALLOWED_ORIGIN = process.env.BRAIN_ALLOWED_ORIGIN || "http://localhost:4173";
+const BRAIN_ALLOWED_ORIGINS = new Set(BRAIN_ALLOWED_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean));
+const MAX_BODY_BYTES = Number(process.env.BRAIN_MAX_BODY_BYTES || 1_048_576);
 const now = () => new Date().toISOString();
+
+if (!["127.0.0.1", "::1", "localhost"].includes(host) && !BRAIN_TOKEN) {
+  throw new Error("BRAIN_TOKEN is required when BRAIN_HOST is reachable beyond localhost.");
+}
 
 // Replace this in-memory repository with the Supabase queries documented in
 // supabase/schema.sql. The HTTP and MCP contracts stay the same.
@@ -57,17 +66,40 @@ const store = {
 function send(res, status, body) {
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
-    "access-control-allow-origin": "*",
+    "access-control-allow-origin": BRAIN_ALLOWED_ORIGIN,
     "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization",
+    "access-control-allow-headers": "content-type,authorization,mcp-protocol-version",
   });
   res.end(JSON.stringify(body, null, 2));
 }
 
+function sendEmpty(res, status) {
+  res.writeHead(status, {
+    "access-control-allow-origin": BRAIN_ALLOWED_ORIGIN,
+    "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
+    "access-control-allow-headers": "content-type,authorization,mcp-protocol-version",
+  });
+  res.end();
+}
+
 async function json(req) {
   let body = "";
-  for await (const chunk of req) body += chunk;
+  for await (const chunk of req) {
+    body += chunk;
+    if (Buffer.byteLength(body) > MAX_BODY_BYTES) throw new Error("Request body is too large.");
+  }
   return body ? JSON.parse(body) : {};
+}
+
+function authorized(req) {
+  if (!BRAIN_TOKEN) return true;
+  const header = req.headers["authorization"] || "";
+  return header.replace(/^Bearer\s+/i, "") === BRAIN_TOKEN;
+}
+
+function originAllowed(req) {
+  const origin = req.headers.origin;
+  return !origin || BRAIN_ALLOWED_ORIGINS.has(origin);
 }
 
 function taskEvent(taskId, eventType, note, source = "external_api", payload = {}) {
@@ -255,8 +287,6 @@ function callTool(name, args = {}) {
 // ---------------------------------------------------------------------------
 const CHAT_MODEL = process.env.BRAIN_MODEL || "claude-sonnet-4-6";
 const BRIEF_MODEL = process.env.BRAIN_BRIEF_MODEL || "claude-haiku-4-5-20251001";
-const BRAIN_TOKEN = process.env.BRAIN_TOKEN || "";
-
 let anthropicClient = null;
 let anthropicTried = false;
 async function getAnthropic() {
@@ -279,13 +309,6 @@ async function getAnthropic() {
 }
 
 class AiUnavailableError extends Error {}
-
-/** Bearer-token gate. No-op when BRAIN_TOKEN is unset (private LAN default). */
-function authorized(req) {
-  if (!BRAIN_TOKEN) return true;
-  const header = req.headers["authorization"] || "";
-  return header.replace(/^Bearer\s+/i, "") === BRAIN_TOKEN;
-}
 
 const EPHEMERAL = { type: "ephemeral" };
 
@@ -544,12 +567,71 @@ async function aiRoute(req, res, handler) {
   }
 }
 
+const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
+
+function mcpResponse(id, result) {
+  return { jsonrpc: "2.0", id, result };
+}
+
+function mcpError(id, code, message) {
+  return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
+function mcpToolResult(value) {
+  const structuredContent = value && typeof value === "object" && !Array.isArray(value) ? value : { value };
+  return {
+    content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
+    structuredContent,
+    isError: false,
+  };
+}
+
+function handleMcp(body) {
+  if (body.method === "initialize") {
+    const requested = body.params?.protocolVersion;
+    const protocolVersion = MCP_PROTOCOL_VERSIONS.includes(requested) ? requested : MCP_PROTOCOL_VERSIONS[0];
+    return mcpResponse(body.id, {
+      protocolVersion,
+      capabilities: { tools: {}, resources: {} },
+      serverInfo: { name: "orbit-brain", version: "0.1.0" },
+      instructions: "Retrieve context before planning. Use audited mutation tools for task changes.",
+    });
+  }
+  if (body.method === "notifications/initialized") return null;
+  if (body.method === "ping") return mcpResponse(body.id, {});
+  if (body.method === "tools/list") return mcpResponse(body.id, { tools: toolDefinitions });
+  if (body.method === "tools/call") {
+    try {
+      return mcpResponse(body.id, mcpToolResult(callTool(body.params?.name, body.params?.arguments)));
+    } catch (error) {
+      return mcpError(body.id, -32602, error instanceof Error ? error.message : "Tool call failed");
+    }
+  }
+  if (body.method === "resources/list") return mcpResponse(body.id, { resources });
+  if (body.method === "resources/read") {
+    const resource = readResource(body.params?.uri);
+    return resource
+      ? mcpResponse(body.id, { contents: [{ uri: body.params.uri, mimeType: "application/json", text: JSON.stringify(resource, null, 2) }] })
+      : mcpError(body.id, -32002, "Resource not found");
+  }
+  return mcpError(body.id, -32601, "Method not found");
+}
+
 createServer(async (req, res) => {
-  if (req.method === "OPTIONS") return send(res, 204, {});
+  if (req.method === "OPTIONS") return sendEmpty(res, 204);
   const url = new URL(req.url || "/", `http://${req.headers.host}`);
   try {
     if (req.method === "GET" && url.pathname === "/health")
-      return send(res, 200, { status: "ok", time: now(), ai: !!process.env.ANTHROPIC_API_KEY, model: CHAT_MODEL });
+      return send(res, 200, {
+        status: "ok",
+        time: now(),
+        ai: !!process.env.ANTHROPIC_API_KEY,
+        model: CHAT_MODEL,
+        storage: "memory-prototype",
+        production_ready: false,
+      });
+    if (!originAllowed(req)) return send(res, 403, { error: "Origin not allowed" });
+    if (!authorized(req)) return send(res, 401, { error: "Unauthorized" });
     if (req.method === "GET" && url.pathname === "/api/tasks") return send(res, 200, { tasks: store.tasks });
     if (req.method === "POST" && url.pathname === "/api/tasks") return send(res, 201, { task: createTask(await json(req)) });
     if (req.method === "POST" && url.pathname === "/api/brain/context") {
@@ -584,24 +666,17 @@ createServer(async (req, res) => {
       proposal.decided_at = now();
       return send(res, 200, { proposal });
     }
-    if (req.method === "POST" && url.pathname === "/mcp") {
-      const body = await json(req);
-      if (body.method === "tools/list") return send(res, 200, { jsonrpc: "2.0", id: body.id, result: { tools: toolDefinitions } });
-      if (body.method === "tools/call") return send(res, 200, { jsonrpc: "2.0", id: body.id, result: callTool(body.params?.name, body.params?.arguments) });
-      if (body.method === "resources/list") return send(res, 200, { jsonrpc: "2.0", id: body.id, result: { resources } });
-      if (body.method === "resources/read") {
-        const resource = readResource(body.params?.uri);
-        return resource
-          ? send(res, 200, { jsonrpc: "2.0", id: body.id, result: { contents: [{ uri: body.params.uri, mimeType: "application/json", text: JSON.stringify(resource, null, 2) }] } })
-          : send(res, 404, { jsonrpc: "2.0", id: body.id, error: { code: -32002, message: "Resource not found" } });
-      }
-      return send(res, 400, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } });
+    if (url.pathname === "/mcp" && req.method === "GET") return send(res, 405, { error: "SSE stream not supported. Use Streamable HTTP POST." });
+    if (url.pathname === "/mcp" && req.method === "POST") {
+      const reply = handleMcp(await json(req));
+      return reply ? send(res, 200, reply) : sendEmpty(res, 202);
     }
     return send(res, 404, { error: "Not found" });
   } catch (error) {
     return send(res, 500, { error: error instanceof Error ? error.message : "Unknown error" });
   }
-}).listen(port, "0.0.0.0", () => {
-  console.log(`Orbit Brain API listening on http://localhost:${port}`);
-  console.log(`MCP endpoint: http://localhost:${port}/mcp`);
+}).listen(port, host, () => {
+  console.log(`Orbit Brain API listening on http://${host}:${port}`);
+  console.log(`MCP endpoint: http://${host}:${port}/mcp`);
+  console.log("Storage mode: memory-prototype (Supabase repository remains a production TODO).");
 });

@@ -1,0 +1,19 @@
+[Unit]
+Description=Orbit Brain API and MCP service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/orbit-os
+EnvironmentFile=/opt/orbit-os/.env.openclaw
+ExecStart=/usr/bin/env npm run brain
+Restart=on-failure
+RestartSec=3
+
+# Run Orbit as a dedicated unprivileged account.
+User=orbit
+Group=orbit
+
+[Install]
+WantedBy=multi-user.target

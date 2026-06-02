@@ -9,7 +9,13 @@
     "preview": "vite preview --host 0.0.0.0",
     "brain": "node server/brain-api.mjs",
     "db:apply": "node supabase/apply.mjs",
-    "db:types": "supabase gen types typescript --project-id $SUPABASE_PROJECT_ID --schema public > src/types/database.ts"
+    "db:types": "supabase gen types typescript --project-id $SUPABASE_PROJECT_ID --schema public > src/types/database.ts",
+    "prepush": "bash scripts/prepush.sh",
+    "openclaw:bootstrap": "bash scripts/openclaw/bootstrap.sh",
+    "openclaw:start": "bash scripts/openclaw/start-brain.sh",
+    "openclaw:register": "bash scripts/openclaw/register-mcp.sh",
+    "openclaw:verify": "bash scripts/openclaw/verify-brain.sh",
+    "openclaw:update": "bash scripts/openclaw/update.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.100.1",

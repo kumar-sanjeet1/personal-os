@@ -89,14 +89,49 @@ Complete these tasks on the OpenClaw host before treating it as production:
 ### Runtime
 
 - [ ] Apply `supabase/schema.sql` to the hosted Supabase project.
-- [ ] Add an OpenClaw-host environment file containing Supabase URL, service
-      credentials, owner ID, embedding provider settings, and `BRAIN_PORT`.
+- [x] Add OpenClaw bootstrap, update, start, registration, and verification
+      shortcuts under `scripts/openclaw`.
+- [x] Bind the Brain service to localhost by default and require `BRAIN_TOKEN`
+      whenever it is bound to another interface.
+- [x] Add MCP initialization and compliant MCP tool result envelopes.
+- [x] Add an OpenClaw-host environment template containing the Brain runtime
+      variables and reserved Supabase server-only values.
 - [ ] Replace the in-memory repository in `server/brain-api.mjs` with Supabase
       queries while preserving the HTTP and MCP contracts.
 - [ ] Run the Brain API as a supervised service using Docker Compose, systemd,
       or the host process manager.
-- [ ] Restrict the Brain API to localhost or a private Tailscale network.
-- [ ] Add authenticated API requests before exposing it beyond localhost.
+- [x] Restrict the Brain API to localhost by default; use a private Tailscale
+      address only when another trusted device needs access.
+- [x] Require token-authenticated private API and MCP requests before exposing
+      the service beyond localhost.
+
+### Machine Commands
+
+Run this once after cloning the repository on the OpenClaw host:
+
+```bash
+npm run openclaw:bootstrap
+$EDITOR .env.openclaw
+npm run openclaw:start
+```
+
+Run these from a second shell after the Brain service is listening:
+
+```bash
+npm run openclaw:verify
+npm run openclaw:register
+```
+
+For future code deploys:
+
+```bash
+npm run openclaw:update
+```
+
+`openclaw:verify` intentionally reports `storage=memory-prototype` until the
+Brain repository reads and writes Supabase. Keep `ORBIT_REQUIRE_PRODUCTION=0`
+while developing the integration. Set it to `1` after Supabase persistence is
+implemented so deploy verification fails if durable storage regresses.
 
 ### Retrieval And Sync
 
