@@ -57,11 +57,14 @@ running on the host:
 ```env
 OPENCLAW_GATEWAY_URL=http://127.0.0.1:18789
 OPENCLAW_GATEWAY_TOKEN=...
-OPENCLAW_MODEL=openclaw/default
+OPENCLAW_MODEL=openclaw/orbit
 ```
 
 The Gateway Chat Completions endpoint must be enabled in OpenClaw. Keep the
-Gateway on loopback: its bearer token is an operator credential.
+Gateway on loopback: its bearer token is an operator credential. Route Orbit to
+a dedicated `orbit` OpenClaw agent with `tools.profile: "minimal"` and
+`tools.deny: ["bundle-mcp"]`. Do not route PWA chat through your full-access
+default agent: Orbit drafts require review before any mutation.
 
 ## External task mutations
 

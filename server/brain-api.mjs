@@ -469,6 +469,14 @@ async function runForcedTool({ model, system, messages, tool, maxTokens = 1200 }
       maxTokens,
     });
     const call = response.tool_calls?.find((item) => item.function?.name === tool.name);
+    if (!call && tool.name === "orbit_respond") {
+      return {
+        reply: typeof response.content === "string" ? response.content : "I need a little more detail before drafting that.",
+        task_drafts: [],
+        workout_drafts: [],
+        reschedule_drafts: [],
+      };
+    }
     if (!call) throw new Error("OpenClaw did not return the expected tool call.");
     return JSON.parse(call.function.arguments || "{}");
   }
