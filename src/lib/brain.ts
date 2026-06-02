@@ -39,7 +39,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
     throw new BrainUnavailableError("Can't reach the Brain server.");
   }
   if (res.status === 503) {
-    throw new BrainUnavailableError("AI is offline — set ANTHROPIC_API_KEY on the Brain server.");
+    throw new BrainUnavailableError("AI is offline — configure the Brain server's model provider.");
   }
   if (res.status === 401) {
     throw new Error("Brain server rejected the token (check VITE_BRAIN_TOKEN).");

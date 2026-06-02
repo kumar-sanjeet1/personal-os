@@ -294,6 +294,16 @@ function callTool(name, args = {}) {
 // ---------------------------------------------------------------------------
 const CHAT_MODEL = process.env.BRAIN_MODEL || "claude-sonnet-4-6";
 const BRIEF_MODEL = process.env.BRAIN_BRIEF_MODEL || "claude-haiku-4-5-20251001";
+const OPENCLAW_GATEWAY_URL = (process.env.OPENCLAW_GATEWAY_URL || "").replace(/\/$/, "");
+const OPENCLAW_GATEWAY_TOKEN = process.env.OPENCLAW_GATEWAY_TOKEN || "";
+const OPENCLAW_MODEL = process.env.OPENCLAW_MODEL || "openclaw/default";
+const OPENCLAW_BACKEND_MODEL = process.env.OPENCLAW_BACKEND_MODEL || "";
+const AI_PROVIDER = OPENCLAW_GATEWAY_URL && OPENCLAW_GATEWAY_TOKEN
+  ? "openclaw-gateway"
+  : process.env.ANTHROPIC_API_KEY
+    ? "anthropic"
+    : "none";
+
 let anthropicClient = null;
 let anthropicTried = false;
 async function getAnthropic() {
@@ -450,6 +460,19 @@ function systemWithContext(staticText, context) {
 
 /** Force one named tool and return its validated input object. */
 async function runForcedTool({ model, system, messages, tool, maxTokens = 1200 }) {
+  if (AI_PROVIDER === "openclaw-gateway") {
+    const response = await runOpenClawChat({
+      system,
+      messages,
+      tools: [tool],
+      toolChoice: { type: "function", function: { name: tool.name } },
+      maxTokens,
+    });
+    const call = response.tool_calls?.find((item) => item.function?.name === tool.name);
+    if (!call) throw new Error("OpenClaw did not return the expected tool call.");
+    return JSON.parse(call.function.arguments || "{}");
+  }
+
   const client = await getAnthropic();
   if (!client) throw new AiUnavailableError("AI unavailable");
   const res = await client.messages.create({
@@ -467,6 +490,11 @@ async function runForcedTool({ model, system, messages, tool, maxTokens = 1200 }
 
 /** Plain-text completion (used for the daily brief). */
 async function runText({ model, system, messages, maxTokens = 600 }) {
+  if (AI_PROVIDER === "openclaw-gateway") {
+    const response = await runOpenClawChat({ system, messages, maxTokens });
+    return typeof response.content === "string" ? response.content.trim() : "";
+  }
+
   const client = await getAnthropic();
   if (!client) throw new AiUnavailableError("AI unavailable");
   const res = await client.messages.create({ model, max_tokens: maxTokens, system, messages });
@@ -475,6 +503,60 @@ async function runText({ model, system, messages, maxTokens = 600 }) {
     .map((b) => b.text)
     .join("\n")
     .trim();
+}
+
+function systemText(system) {
+  if (typeof system === "string") return system;
+  if (!Array.isArray(system)) return "";
+  return system.map((block) => block.text || "").join("\n\n");
+}
+
+async function runOpenClawChat({ system, messages, tools, toolChoice, maxTokens }) {
+  if (!OPENCLAW_GATEWAY_URL || !OPENCLAW_GATEWAY_TOKEN) {
+    throw new AiUnavailableError("OpenClaw Gateway unavailable");
+  }
+  const headers = {
+    authorization: `Bearer ${OPENCLAW_GATEWAY_TOKEN}`,
+    "content-type": "application/json",
+    "x-openclaw-message-channel": "orbit-brain",
+  };
+  if (OPENCLAW_BACKEND_MODEL) headers["x-openclaw-model"] = OPENCLAW_BACKEND_MODEL;
+
+  let response;
+  try {
+    response = await fetch(`${OPENCLAW_GATEWAY_URL}/v1/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: OPENCLAW_MODEL,
+        messages: [{ role: "system", content: systemText(system) }, ...messages],
+        max_completion_tokens: maxTokens,
+        ...(tools?.length
+          ? {
+              tools: tools.map((tool) => ({
+                type: "function",
+                function: {
+                  name: tool.name,
+                  description: tool.description,
+                  parameters: tool.input_schema,
+                },
+              })),
+              tool_choice: toolChoice || "auto",
+            }
+          : {}),
+      }),
+    });
+  } catch {
+    throw new AiUnavailableError("Cannot reach the OpenClaw Gateway.");
+  }
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.error?.message || payload.error || `OpenClaw Gateway request failed (${response.status}).`);
+  }
+  const message = payload.choices?.[0]?.message;
+  if (!message) throw new Error("OpenClaw Gateway returned no assistant message.");
+  return message;
 }
 
 /** Normalize PWA chat history into Anthropic message params; cap to recent turns. */
@@ -567,7 +649,7 @@ async function aiRoute(req, res, handler) {
     return send(res, 200, await handler(body));
   } catch (error) {
     if (error instanceof AiUnavailableError) {
-      return send(res, 503, { error: "AI unavailable. Set ANTHROPIC_API_KEY on the Brain server.", ai: false });
+      return send(res, 503, { error: "AI unavailable. Configure OpenClaw Gateway or ANTHROPIC_API_KEY on the Brain server.", ai: false });
     }
     console.error("Brain AI error:", error);
     return send(res, 500, { error: error instanceof Error ? error.message : "AI request failed" });
@@ -632,8 +714,9 @@ createServer(async (req, res) => {
       return send(res, 200, {
         status: "ok",
         time: now(),
-        ai: !!process.env.ANTHROPIC_API_KEY,
-        model: CHAT_MODEL,
+        ai: AI_PROVIDER !== "none",
+        ai_provider: AI_PROVIDER,
+        model: AI_PROVIDER === "openclaw-gateway" ? OPENCLAW_MODEL : CHAT_MODEL,
         storage: "memory-prototype",
         production_ready: false,
       });

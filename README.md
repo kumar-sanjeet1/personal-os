@@ -51,6 +51,18 @@ until the repository functions move to Supabase. Set `ORBIT_REQUIRE_PRODUCTION=1
 in `.env.openclaw` after that migration to turn the warning into a deployment
 gate.
 
+For AI drafts and briefings, prefer routing through the OpenClaw Gateway already
+running on the host:
+
+```env
+OPENCLAW_GATEWAY_URL=http://127.0.0.1:18789
+OPENCLAW_GATEWAY_TOKEN=...
+OPENCLAW_MODEL=openclaw/default
+```
+
+The Gateway Chat Completions endpoint must be enabled in OpenClaw. Keep the
+Gateway on loopback: its bearer token is an operator credential.
+
 ## External task mutations
 
 Tasks do not have to be updated manually through the PWA. Any trusted local
