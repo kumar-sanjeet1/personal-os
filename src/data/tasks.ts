@@ -1,0 +1,198 @@
+import { supabase } from "@/lib/supabase";
+import type { TaskUpdate } from "@/types/database";
+import type { Task, TaskStatus, TaskEvent } from "@/types/domain";
+import type { CapturePayload, TaskEventPayload } from "@/types/forms";
+import {
+  dbTaskToUi,
+  dbEventToUi,
+  UI_STATUS_TO_DB,
+  uiPriorityToDb,
+  type TaskRowJoined,
+} from "@/data/mapper";
+import {
+  DEMO,
+  demoFetchTasks,
+  demoFetchTaskById,
+  demoFetchTaskEvents,
+  demoMutateTask,
+  demoAddTaskNote,
+  demoCreateTask,
+} from "@/data/demo";
+
+/** Embed related names so the UI can render without extra round-trips. */
+const TASK_SELECT = `
+  *,
+  stream:streams ( id, name ),
+  project:projects ( id, name ),
+  goal:goals ( id, title ),
+  assignee:people ( id, name )
+` as const;
+
+export type TaskFilters = {
+  dueToday?: boolean;
+  overdue?: boolean;
+  status?: TaskStatus[];
+  assignedToOthers?: boolean;
+  projectId?: string;
+  streamId?: string;
+  /** Work = has a company stream; Personal = no stream (matches the capture flow). */
+  area?: "Work" | "Personal";
+  /** No due date and not done — the Backlog. */
+  backlog?: boolean;
+};
+
+function startOfToday(): Date {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+function dueAtFor(due: CapturePayload["due"]): string | null {
+  if (due === "backlog") return null;
+  const d = new Date();
+  if (due === "tomorrow") d.setDate(d.getDate() + 1);
+  d.setHours(17, 0, 0, 0);
+  return d.toISOString();
+}
+
+export async function fetchTasks(filters: TaskFilters = {}): Promise<Task[]> {
+  if (DEMO) return demoFetchTasks(filters);
+  let q = supabase.from("tasks").select(TASK_SELECT).order("due_at", { ascending: true, nullsFirst: false });
+
+  if (filters.status?.length) {
+    q = q.in(
+      "status",
+      filters.status.map((s) => UI_STATUS_TO_DB[s]),
+    );
+  }
+  if (filters.projectId) q = q.eq("project_id", filters.projectId);
+  if (filters.streamId) q = q.eq("stream_id", filters.streamId);
+  if (filters.area === "Work") q = q.not("stream_id", "is", null);
+  if (filters.area === "Personal") q = q.is("stream_id", null);
+  if (filters.assignedToOthers) q = q.not("assignee_id", "is", null);
+
+  if (filters.backlog) {
+    q = q.is("due_at", null).neq("status", "done");
+  }
+  if (filters.dueToday) {
+    const start = startOfToday();
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    q = q.gte("due_at", start.toISOString()).lt("due_at", end.toISOString());
+  }
+  if (filters.overdue) {
+    q = q.lt("due_at", startOfToday().toISOString()).neq("status", "done");
+  }
+
+  const { data, error } = await q;
+  if (error) throw new Error(`Failed to load tasks: ${error.message}`);
+  return (data as TaskRowJoined[]).map(dbTaskToUi);
+}
+
+export async function fetchTaskById(id: string): Promise<Task | null> {
+  if (DEMO) return demoFetchTaskById(id);
+  const { data, error } = await supabase.from("tasks").select(TASK_SELECT).eq("id", id).maybeSingle();
+  if (error) throw new Error(`Failed to load task: ${error.message}`);
+  return data ? dbTaskToUi(data as TaskRowJoined) : null;
+}
+
+export async function fetchTaskEvents(taskId: string): Promise<TaskEvent[]> {
+  if (DEMO) return demoFetchTaskEvents(taskId);
+  const { data, error } = await supabase
+    .from("task_events")
+    .select("*")
+    .eq("task_id", taskId)
+    .order("created_at", { ascending: false });
+  if (error) throw new Error(`Failed to load task timeline: ${error.message}`);
+  return data.map(dbEventToUi);
+}
+
+/** Append a task_events row. Best-effort: callers treat failure as non-fatal. */
+async function appendTaskEvent(taskId: string, ownerId: string, event: TaskEventPayload): Promise<void> {
+  const { error } = await supabase.from("task_events").insert({
+    task_id: taskId,
+    owner_id: ownerId,
+    event_type: event.eventType,
+    note: event.note ?? null,
+    before_value: (event.before ?? null) as never,
+    after_value: (event.after ?? null) as never,
+    source: event.source ?? "pwa",
+  });
+  if (error) throw new Error(error.message);
+}
+
+/**
+ * Canonical task mutation: UPDATE the row, then append an audit event.
+ * The event write is non-fatal — a failed audit never rolls back the user's change.
+ */
+export async function mutateTask(
+  id: string,
+  changes: TaskUpdate,
+  event: TaskEventPayload,
+): Promise<Task> {
+  if (DEMO) return demoMutateTask(id, changes, event.eventType, event.note ?? undefined);
+  const { data, error } = await supabase
+    .from("tasks")
+    .update(changes)
+    .eq("id", id)
+    .select(TASK_SELECT)
+    .single();
+  if (error) throw new Error(`Failed to update task: ${error.message}`);
+
+  const row = data as TaskRowJoined;
+  try {
+    await appendTaskEvent(id, row.owner_id, event);
+  } catch (err) {
+    console.error("task_events append failed (non-fatal):", err);
+  }
+  return dbTaskToUi(row);
+}
+
+export function completeTask(id: string, note?: string): Promise<Task> {
+  return mutateTask(id, { status: "done" }, { eventType: "completed", note, after: { status: "done" } });
+}
+
+export function blockTask(id: string, note?: string): Promise<Task> {
+  return mutateTask(id, { status: "blocked" }, { eventType: "blocked", note, after: { status: "blocked" } });
+}
+
+export function skipTask(id: string, note?: string): Promise<Task> {
+  return mutateTask(id, { status: "skipped" }, { eventType: "skipped", note, after: { status: "skipped" } });
+}
+
+/** Note-only action: no status change, just an audit event. */
+export async function addTaskNote(id: string, ownerId: string, note: string): Promise<void> {
+  if (DEMO) return demoAddTaskNote(id, note);
+  await appendTaskEvent(id, ownerId, { eventType: "note_added", note });
+}
+
+export async function createTask(ownerId: string, payload: CapturePayload): Promise<Task> {
+  if (DEMO) return demoCreateTask(payload);
+  const { data, error } = await supabase
+    .from("tasks")
+    .insert({
+      owner_id: ownerId,
+      title: payload.title.trim(),
+      description: payload.description ?? null,
+      stream_id: payload.area === "Work" ? (payload.streamId ?? null) : null,
+      project_id: payload.projectId ?? null,
+      goal_id: payload.goalId ?? null,
+      status: "todo",
+      priority: uiPriorityToDb(payload.priority ?? "Medium"),
+      due_at: payload.dueAt ?? dueAtFor(payload.due),
+      effort_minutes: payload.effortMinutes ?? null,
+      tags: payload.tags ?? [],
+      flexibility: "flexible",
+    })
+    .select(TASK_SELECT)
+    .single();
+  if (error) throw new Error(`Failed to create task: ${error.message}`);
+
+  const row = data as TaskRowJoined;
+  try {
+    await appendTaskEvent(row.id, ownerId, { eventType: "created", source: "pwa_chat" });
+  } catch (err) {
+    console.error("task_events append failed (non-fatal):", err);
+  }
+  return dbTaskToUi(row);
+}

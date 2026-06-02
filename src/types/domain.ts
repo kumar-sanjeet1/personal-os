@@ -1,0 +1,185 @@
+/**
+ * UI-layer domain types. Components import from here only — never from `database.ts`.
+ * The single crossing point between DB rows and these types is `src/data/mapper.ts`.
+ */
+
+export type NavId =
+  | "home"
+  | "work"
+  | "personal"
+  | "goals"
+  | "backlog"
+  | "people"
+  | "reviews"
+  | "brain";
+
+// NOTE: "skipped" is a real DB enum value (task_status). It was missing from the
+// prototype's UI type, which silently corrupted round-trips. It is included here.
+export type TaskStatus = "todo" | "progress" | "done" | "blocked" | "skipped";
+export type TaskPriority = "High" | "Medium" | "Low";
+export type TaskArea = "Work" | "Personal";
+export type TaskAction = "complete" | "postpone" | "skip" | "blocked" | "note";
+
+export type Task = {
+  id: string;
+  title: string;
+  description?: string | null;
+  area: TaskArea;
+  stream: string;
+  project: string;
+  priority: TaskPriority;
+  owner: string;
+  /** Human-readable due label (e.g. "Today", "2 days overdue"). Derived from `dueAt`. */
+  due: string;
+  /** Planned time-of-day label (e.g. "09:30"). */
+  time: string;
+  /** Effort label (e.g. "45m"). */
+  effort: string;
+  status: TaskStatus;
+  tag?: string;
+  goal?: string;
+  blocker?: string;
+  events?: string[];
+
+  // DB linkage (populated by the mapper from Supabase rows).
+  dueAt?: string | null;
+  streamId?: string | null;
+  projectId?: string | null;
+  goalId?: string | null;
+  assigneeId?: string | null;
+};
+
+export type Proposal = {
+  id: string;
+  title: string;
+  reason: string;
+  changes: string[];
+  status: "pending" | "approved" | "rejected";
+};
+
+export type ChatMessage = {
+  id: number;
+  role: "user" | "brain";
+  text: string;
+  suggestion?: string;
+};
+
+export type TaskEvent = {
+  id: string;
+  taskId: string;
+  eventType: string;
+  note: string | null;
+  source: string;
+  createdAt: string;
+};
+
+export type Stream = {
+  id: string;
+  name: string;
+  color: string | null;
+  areaId: string | null;
+};
+
+export type Project = {
+  id: string;
+  name: string;
+  objective: string | null;
+  currentFocus: string | null;
+  health: string | null;
+  targetDate: string | null;
+  streamId: string | null;
+};
+
+export type Goal = {
+  id: string;
+  title: string;
+  area: TaskArea | string;
+  metric: string | null;
+  currentValue: number | null;
+  targetValue: number | null;
+  targetDate: string | null;
+  tags: string[];
+  /** 0–100 derived progress. */
+  progress: number;
+};
+
+export type Habit = {
+  id: string;
+  title: string;
+  category: string | null;
+  targetFrequency: number;
+  tags: string[];
+};
+
+export type Person = {
+  id: string;
+  name: string;
+  role: string | null;
+  notes: string | null;
+  followUpAt: string | null;
+};
+
+export type Note = {
+  id: string;
+  kind: string;
+  title: string | null;
+  content: string;
+  tags: string[];
+  projectId: string | null;
+  createdAt: string;
+};
+
+export type Review = {
+  id: string;
+  kind: string; // 'daily' | 'weekly'
+  periodStart: string;
+  content: Record<string, unknown>;
+  approvedAt: string | null;
+  createdAt: string;
+};
+
+// --- gym / strength tracking (Phase 6B) --------------------------------------
+
+export type Exercise = {
+  id: string;
+  name: string;
+  muscleGroup: string | null;
+};
+
+/** One logged set: a weight × reps entry within a session, ordered by setIndex. */
+export type WorkoutSet = {
+  id: string;
+  exerciseId: string;
+  exerciseName: string;
+  muscleGroup: string | null;
+  setIndex: number;
+  weightKg: number;
+  reps: number;
+  rpe: number | null;
+};
+
+export type WorkoutSession = {
+  id: string;
+  date: string; // 'YYYY-MM-DD'
+  category: string | null;
+  notes: string | null;
+  sets: WorkoutSet[];
+};
+
+/** A single set's load, used for last-time display and the progression rule. */
+export type SetLoad = { weightKg: number; reps: number };
+
+/**
+ * Per-exercise rollup powering the Gym tab: the most recent session's sets plus
+ * a top-weight history for the sparkline. The suggestion is derived (never stored)
+ * by `suggestNext` so it's always a hint, not a committed value.
+ */
+export type ExercisePerformance = {
+  exerciseId: string;
+  exerciseName: string;
+  muscleGroup: string | null;
+  lastDate: string | null; // 'YYYY-MM-DD'
+  lastSets: SetLoad[];
+  /** Top weight per session, oldest → newest. */
+  history: number[];
+};

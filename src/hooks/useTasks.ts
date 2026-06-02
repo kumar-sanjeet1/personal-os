@@ -1,0 +1,106 @@
+import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
+
+import {
+  fetchTasks,
+  fetchTaskById,
+  fetchTaskEvents,
+  completeTask,
+  blockTask,
+  skipTask,
+  addTaskNote,
+  createTask,
+  type TaskFilters,
+} from "@/data/tasks";
+import type { CapturePayload } from "@/types/forms";
+import type { Task, TaskStatus } from "@/types/domain";
+import { useAuth } from "@/hooks/useAuth";
+
+export const taskKeys = {
+  all: ["tasks"] as const,
+  list: (filters?: TaskFilters) => ["tasks", "list", filters ?? {}] as const,
+  detail: (id: string) => ["tasks", "detail", id] as const,
+  events: (id: string) => ["tasks", "events", id] as const,
+};
+
+export function useTasks(filters: TaskFilters = {}) {
+  return useQuery({ queryKey: taskKeys.list(filters), queryFn: () => fetchTasks(filters) });
+}
+
+export function useTask(id: string | null | undefined) {
+  return useQuery({
+    queryKey: taskKeys.detail(id ?? ""),
+    queryFn: () => fetchTaskById(id as string),
+    enabled: !!id,
+  });
+}
+
+export function useTaskEvents(id: string | null | undefined) {
+  return useQuery({
+    queryKey: taskKeys.events(id ?? ""),
+    queryFn: () => fetchTaskEvents(id as string),
+    enabled: !!id,
+  });
+}
+
+type ActionVars = { id: string; note?: string };
+type StatusContext = { previous: Array<[QueryKey, Task[] | undefined]> };
+
+/**
+ * Status mutation with optimistic update: patch the task's status across every cached
+ * task list (and its detail) immediately, roll back on error, then refetch on settle.
+ */
+function useTaskStatusMutation(
+  fn: (id: string, note?: string) => Promise<unknown>,
+  optimisticStatus: TaskStatus,
+) {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, ActionVars, StatusContext>({
+    mutationFn: ({ id, note }) => fn(id, note),
+    onMutate: async ({ id }) => {
+      await qc.cancelQueries({ queryKey: taskKeys.all });
+      const previous = qc.getQueriesData<Task[]>({ queryKey: ["tasks", "list"] });
+      qc.setQueriesData<Task[]>({ queryKey: ["tasks", "list"] }, (old) =>
+        old?.map((t) => (t.id === id ? { ...t, status: optimisticStatus } : t)),
+      );
+      qc.setQueryData<Task | null>(taskKeys.detail(id), (old) =>
+        old ? { ...old, status: optimisticStatus } : old,
+      );
+      return { previous };
+    },
+    onError: (_err, _vars, ctx) => {
+      ctx?.previous.forEach(([key, data]) => qc.setQueryData(key, data));
+    },
+    onSettled: (_data, _err, { id }) => {
+      qc.invalidateQueries({ queryKey: taskKeys.all });
+      qc.invalidateQueries({ queryKey: taskKeys.events(id) });
+    },
+  });
+}
+
+export const useCompleteTask = () => useTaskStatusMutation(completeTask, "done");
+export const useBlockTask = () => useTaskStatusMutation(blockTask, "blocked");
+export const useSkipTask = () => useTaskStatusMutation(skipTask, "skipped");
+
+export function useAddTaskNote() {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  return useMutation({
+    mutationFn: ({ id, note }: { id: string; note: string }) => {
+      if (!user) throw new Error("You must be signed in to add a note.");
+      return addTaskNote(id, user.id, note);
+    },
+    onSuccess: (_data, { id }) => qc.invalidateQueries({ queryKey: taskKeys.events(id) }),
+  });
+}
+
+export function useCreateTask() {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  return useMutation({
+    mutationFn: (payload: CapturePayload) => {
+      if (!user) throw new Error("You must be signed in to create a task.");
+      return createTask(user.id, payload);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: taskKeys.all }),
+  });
+}

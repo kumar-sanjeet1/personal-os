@@ -1,0 +1,73 @@
+import { ArrowLeft } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import type { Task, TaskAction } from "@/types/domain";
+
+const ACTION_META: Record<
+  TaskAction,
+  { verb: string; placeholder: string; destructive?: boolean }
+> = {
+  complete: { verb: "Complete", placeholder: "Optional: what was the outcome?" },
+  postpone: { verb: "Propose reschedule", placeholder: "Why postpone? The Brain will draft a new slot." },
+  skip: { verb: "Skip", placeholder: "Optional: why skip this?" },
+  blocked: { verb: "Mark blocked", placeholder: "What's blocking this?", destructive: true },
+  note: { verb: "Save note", placeholder: "Add a note to the timeline…" },
+};
+
+export function TaskActionForm({
+  task,
+  action,
+  note,
+  onNoteChange,
+  onBack,
+  onSubmit,
+  submitting,
+}: {
+  task: Task;
+  action: TaskAction;
+  note: string;
+  onNoteChange: (note: string) => void;
+  onBack: () => void;
+  onSubmit: () => void;
+  submitting: boolean;
+}) {
+  const meta = ACTION_META[action];
+  return (
+    <div className="flex flex-1 flex-col overflow-hidden">
+      <div className="flex-1 space-y-3 px-5 py-4">
+        <button
+          type="button"
+          onClick={onBack}
+          className="flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to task details
+        </button>
+        <div className="rounded-xl border bg-secondary/40 px-3 py-2 text-sm font-medium text-foreground">
+          {task.title}
+        </div>
+        <Textarea
+          autoFocus
+          value={note}
+          onChange={(e) => onNoteChange(e.target.value)}
+          placeholder={meta.placeholder}
+          className="min-h-[120px]"
+        />
+      </div>
+      <div className="sticky bottom-0 flex gap-2 border-t bg-card/95 px-5 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur">
+        <Button variant="outline" className="flex-1" onClick={onBack} disabled={submitting}>
+          Cancel
+        </Button>
+        <Button
+          variant={meta.destructive ? "destructive" : "default"}
+          className="flex-1"
+          onClick={onSubmit}
+          disabled={submitting}
+        >
+          {submitting ? "Saving…" : meta.verb}
+        </Button>
+      </div>
+    </div>
+  );
+}

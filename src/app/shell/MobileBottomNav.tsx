@@ -1,0 +1,64 @@
+import { NavLink } from "react-router-dom";
+import { BriefcaseBusiness, LayoutDashboard, MoreHorizontal, Plus, UserRound } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+
+import { cn } from "@/lib/utils";
+import { useUiStore } from "@/store/uiStore";
+
+function NavSlot({
+  to,
+  label,
+  icon: Icon,
+  end,
+}: {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  end?: boolean;
+}) {
+  return (
+    <NavLink
+      to={to}
+      end={end}
+      className={({ isActive }) =>
+        cn(
+          "flex flex-1 flex-col items-center gap-0.5 py-1 text-[10px] font-medium transition-colors",
+          isActive ? "text-orbit-primary" : "text-muted-foreground",
+        )
+      }
+    >
+      <Icon className="h-5 w-5" aria-hidden />
+      {label}
+    </NavLink>
+  );
+}
+
+export function MobileBottomNav({ onOpenMore }: { onOpenMore: () => void }) {
+  const openCapture = useUiStore((s) => s.openCapture);
+
+  return (
+    <nav className="fixed inset-x-0 bottom-0 z-30 flex items-end justify-around border-t bg-card/95 px-2 pb-[calc(0.4rem+env(safe-area-inset-bottom))] pt-1.5 backdrop-blur lg:hidden">
+      <NavSlot to="/" label="Home" icon={LayoutDashboard} end />
+      <NavSlot to="/work" label="Work" icon={BriefcaseBusiness} />
+
+      <button
+        type="button"
+        onClick={openCapture}
+        aria-label="Quick capture"
+        className="-mt-5 flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg ring-4 ring-background"
+      >
+        <Plus className="h-6 w-6" />
+      </button>
+
+      <NavSlot to="/personal" label="Personal" icon={UserRound} />
+      <button
+        type="button"
+        onClick={onOpenMore}
+        className="flex flex-1 flex-col items-center gap-0.5 py-1 text-[10px] font-medium text-muted-foreground"
+      >
+        <MoreHorizontal className="h-5 w-5" aria-hidden />
+        More
+      </button>
+    </nav>
+  );
+}

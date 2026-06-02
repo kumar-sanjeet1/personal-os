@@ -1,0 +1,64 @@
+import { CalendarClock, Target } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { formatDue } from "@/lib/dateUtils";
+import type { Goal } from "@/types/domain";
+
+function indicatorClass(progress: number): string {
+  if (progress >= 70) return "bg-orbit-done";
+  if (progress >= 30) return "bg-primary";
+  return "bg-amber-500";
+}
+
+export function GoalCard({ goal }: { goal: Goal }) {
+  const progress = Math.max(0, Math.min(100, Math.round(goal.progress)));
+  const isWork = goal.area === "Work";
+
+  const hasMetric = goal.targetValue != null;
+  const current = goal.currentValue ?? 0;
+  const metricLabel = goal.metric ? ` ${goal.metric}` : "";
+
+  return (
+    <Card className="flex flex-col">
+      <CardContent className="flex flex-1 flex-col gap-3 p-4">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2">
+            <Target className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+            <h3 className="text-sm font-semibold leading-snug tracking-tight text-foreground">
+              {goal.title}
+            </h3>
+          </div>
+          <Badge variant={isWork ? "primary" : "neutral"}>{isWork ? "Work" : "Personal"}</Badge>
+        </div>
+
+        <div className="space-y-1.5">
+          <Progress value={progress} indicatorClassName={indicatorClass(progress)} />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">
+              {hasMetric ? `${current} / ${goal.targetValue}${metricLabel}` : "No target set"}
+            </span>
+            <span className="text-xs font-bold tabular-nums text-foreground">{progress}%</span>
+          </div>
+        </div>
+
+        {(goal.targetDate || goal.tags.length > 0) && (
+          <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
+            {goal.targetDate && (
+              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                <CalendarClock className="h-3.5 w-3.5" aria-hidden />
+                {formatDue(goal.targetDate)}
+              </span>
+            )}
+            {goal.tags.map((tag) => (
+              <Badge key={tag} variant="neutral" className="text-[10px]">
+                {tag}
+              </Badge>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

@@ -1,0 +1,17 @@
+{
+  "name": "Orbit Personal OS",
+  "short_name": "Orbit",
+  "description": "Personal and company command center with a shared planning brain.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f4ef",
+  "theme_color": "#101a17",
+  "icons": [
+    {
+      "src": "/orbit-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

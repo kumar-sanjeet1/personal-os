@@ -1,0 +1,152 @@
+/**
+ * Supabase schema types — hand-authored to mirror `supabase/schema.sql`.
+ *
+ * REPLACE with the canonical generated file once the project exists:
+ *   npm run db:types        (runs `supabase gen types typescript ...`)
+ *
+ * Only `src/data/mapper.ts` should import the Row/Insert/Update shapes from here.
+ */
+
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+
+export type TaskStatusDB = "todo" | "in_progress" | "done" | "blocked" | "skipped";
+export type SourceChannel = "pwa" | "pwa_chat" | "mcp" | "external_api" | "import" | "system";
+export type ProposalStatusDB = "pending" | "approved" | "rejected";
+
+export interface Database {
+  public: {
+    Tables: {
+      areas: {
+        Row: { id: string; owner_id: string; name: string; kind: string; created_at: string };
+        Insert: { id?: string; owner_id: string; name: string; kind: string; created_at?: string };
+        Update: { id?: string; owner_id?: string; name?: string; kind?: string; created_at?: string };
+        Relationships: [];
+      };
+      streams: {
+        Row: { id: string; owner_id: string; area_id: string; name: string; color: string | null; created_at: string };
+        Insert: { id?: string; owner_id: string; area_id: string; name: string; color?: string | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; area_id?: string; name?: string; color?: string | null; created_at?: string };
+        Relationships: [];
+      };
+      people: {
+        Row: { id: string; owner_id: string; name: string; role: string | null; notes: string | null; follow_up_at: string | null; created_at: string };
+        Insert: { id?: string; owner_id: string; name: string; role?: string | null; notes?: string | null; follow_up_at?: string | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; name?: string; role?: string | null; notes?: string | null; follow_up_at?: string | null; created_at?: string };
+        Relationships: [];
+      };
+      projects: {
+        Row: { id: string; owner_id: string; stream_id: string; name: string; objective: string | null; current_focus: string | null; health: string; target_date: string | null; summary: string | null; embedding: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; stream_id: string; name: string; objective?: string | null; current_focus?: string | null; health?: string; target_date?: string | null; summary?: string | null; embedding?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; stream_id?: string; name?: string; objective?: string | null; current_focus?: string | null; health?: string; target_date?: string | null; summary?: string | null; embedding?: string | null; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
+      goals: {
+        Row: { id: string; owner_id: string; area_id: string; title: string; metric: string | null; current_value: number; target_value: number | null; target_date: string | null; tags: string[]; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; area_id: string; title: string; metric?: string | null; current_value?: number; target_value?: number | null; target_date?: string | null; tags?: string[]; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; area_id?: string; title?: string; metric?: string | null; current_value?: number; target_value?: number | null; target_date?: string | null; tags?: string[]; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
+      milestones: {
+        Row: { id: string; owner_id: string; project_id: string | null; goal_id: string | null; title: string; status: TaskStatusDB; target_date: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; project_id?: string | null; goal_id?: string | null; title: string; status?: TaskStatusDB; target_date?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; project_id?: string | null; goal_id?: string | null; title?: string; status?: TaskStatusDB; target_date?: string | null; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
+      tasks: {
+        Row: { id: string; owner_id: string; project_id: string | null; stream_id: string | null; goal_id: string | null; assignee_id: string | null; title: string; description: string | null; status: TaskStatusDB; priority: string; due_at: string | null; effort_minutes: number | null; recurrence: Json | null; flexibility: string; tags: string[]; embedding: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; project_id?: string | null; stream_id?: string | null; goal_id?: string | null; assignee_id?: string | null; title: string; description?: string | null; status?: TaskStatusDB; priority?: string; due_at?: string | null; effort_minutes?: number | null; recurrence?: Json | null; flexibility?: string; tags?: string[]; embedding?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; project_id?: string | null; stream_id?: string | null; goal_id?: string | null; assignee_id?: string | null; title?: string; description?: string | null; status?: TaskStatusDB; priority?: string; due_at?: string | null; effort_minutes?: number | null; recurrence?: Json | null; flexibility?: string; tags?: string[]; embedding?: string | null; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
+      habits: {
+        Row: { id: string; owner_id: string; area_id: string; title: string; category: string | null; target_frequency: number; recurrence: Json; tags: string[]; created_at: string };
+        Insert: { id?: string; owner_id: string; area_id: string; title: string; category?: string | null; target_frequency?: number; recurrence?: Json; tags?: string[]; created_at?: string };
+        Update: { id?: string; owner_id?: string; area_id?: string; title?: string; category?: string | null; target_frequency?: number; recurrence?: Json; tags?: string[]; created_at?: string };
+        Relationships: [];
+      };
+      habit_logs: {
+        Row: { id: string; owner_id: string; habit_id: string; log_date: string; status: string; reason: string | null; notes: string | null; created_at: string };
+        Insert: { id?: string; owner_id: string; habit_id: string; log_date: string; status: string; reason?: string | null; notes?: string | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; habit_id?: string; log_date?: string; status?: string; reason?: string | null; notes?: string | null; created_at?: string };
+        Relationships: [];
+      };
+      notes: {
+        Row: { id: string; owner_id: string; project_id: string | null; kind: string; title: string | null; content: string; tags: string[]; embedding: string | null; created_at: string };
+        Insert: { id?: string; owner_id: string; project_id?: string | null; kind?: string; title?: string | null; content: string; tags?: string[]; embedding?: string | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; project_id?: string | null; kind?: string; title?: string | null; content?: string; tags?: string[]; embedding?: string | null; created_at?: string };
+        Relationships: [];
+      };
+      decisions: {
+        Row: { id: string; owner_id: string; project_id: string | null; decision: string; rationale: string | null; reconsider_at: string | null; embedding: string | null; created_at: string };
+        Insert: { id?: string; owner_id: string; project_id?: string | null; decision: string; rationale?: string | null; reconsider_at?: string | null; embedding?: string | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; project_id?: string | null; decision?: string; rationale?: string | null; reconsider_at?: string | null; embedding?: string | null; created_at?: string };
+        Relationships: [];
+      };
+      task_events: {
+        Row: { id: string; owner_id: string; task_id: string; event_type: string; note: string | null; before_value: Json | null; after_value: Json | null; source: SourceChannel; created_at: string };
+        Insert: { id?: string; owner_id: string; task_id: string; event_type: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; created_at?: string };
+        Update: { id?: string; owner_id?: string; task_id?: string; event_type?: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; created_at?: string };
+        Relationships: [];
+      };
+      reviews: {
+        Row: { id: string; owner_id: string; kind: string; period_start: string; content: Json; approved_at: string | null; created_at: string };
+        Insert: { id?: string; owner_id: string; kind: string; period_start: string; content?: Json; approved_at?: string | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; kind?: string; period_start?: string; content?: Json; approved_at?: string | null; created_at?: string };
+        Relationships: [];
+      };
+      brain_proposals: {
+        Row: { id: string; owner_id: string; title: string; reason: string; changes: Json; status: ProposalStatusDB; source: SourceChannel; decided_at: string | null; created_at: string };
+        Insert: { id?: string; owner_id: string; title: string; reason: string; changes?: Json; status?: ProposalStatusDB; source?: SourceChannel; decided_at?: string | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; title?: string; reason?: string; changes?: Json; status?: ProposalStatusDB; source?: SourceChannel; decided_at?: string | null; created_at?: string };
+        Relationships: [];
+      };
+      exercises: {
+        Row: { id: string; owner_id: string; name: string; muscle_group: string | null; created_at: string };
+        Insert: { id?: string; owner_id: string; name: string; muscle_group?: string | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; name?: string; muscle_group?: string | null; created_at?: string };
+        Relationships: [];
+      };
+      workout_sessions: {
+        Row: { id: string; owner_id: string; session_date: string; category: string | null; notes: string | null; created_at: string };
+        Insert: { id?: string; owner_id: string; session_date?: string; category?: string | null; notes?: string | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; session_date?: string; category?: string | null; notes?: string | null; created_at?: string };
+        Relationships: [];
+      };
+      workout_sets: {
+        Row: { id: string; owner_id: string; session_id: string; exercise_id: string; set_index: number; weight_kg: number; reps: number; rpe: number | null; created_at: string };
+        Insert: { id?: string; owner_id: string; session_id: string; exercise_id: string; set_index?: number; weight_kg?: number; reps?: number; rpe?: number | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; session_id?: string; exercise_id?: string; set_index?: number; weight_kg?: number; reps?: number; rpe?: number | null; created_at?: string };
+        Relationships: [];
+      };
+    };
+    Views: Record<string, never>;
+    Functions: Record<string, never>;
+    Enums: {
+      task_status: TaskStatusDB;
+      source_channel: SourceChannel;
+      proposal_status: ProposalStatusDB;
+    };
+    CompositeTypes: Record<string, never>;
+  };
+}
+
+// Convenience row aliases.
+export type TaskRow = Database["public"]["Tables"]["tasks"]["Row"];
+export type TaskInsert = Database["public"]["Tables"]["tasks"]["Insert"];
+export type TaskUpdate = Database["public"]["Tables"]["tasks"]["Update"];
+export type TaskEventRow = Database["public"]["Tables"]["task_events"]["Row"];
+export type TaskEventInsert = Database["public"]["Tables"]["task_events"]["Insert"];
+export type GoalRow = Database["public"]["Tables"]["goals"]["Row"];
+export type StreamRow = Database["public"]["Tables"]["streams"]["Row"];
+export type ProjectRow = Database["public"]["Tables"]["projects"]["Row"];
+export type HabitRow = Database["public"]["Tables"]["habits"]["Row"];
+export type HabitLogRow = Database["public"]["Tables"]["habit_logs"]["Row"];
+export type PersonRow = Database["public"]["Tables"]["people"]["Row"];
+export type NoteRow = Database["public"]["Tables"]["notes"]["Row"];
+export type ReviewRow = Database["public"]["Tables"]["reviews"]["Row"];
+export type ProposalRow = Database["public"]["Tables"]["brain_proposals"]["Row"];
+export type AreaRow = Database["public"]["Tables"]["areas"]["Row"];
+export type MilestoneRow = Database["public"]["Tables"]["milestones"]["Row"];
+export type ExerciseRow = Database["public"]["Tables"]["exercises"]["Row"];
+export type WorkoutSessionRow = Database["public"]["Tables"]["workout_sessions"]["Row"];
+export type WorkoutSetRow = Database["public"]["Tables"]["workout_sets"]["Row"];

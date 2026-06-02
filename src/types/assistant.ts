@@ -1,0 +1,75 @@
+/**
+ * Assistant wire types — the shapes exchanged with the Brain AI server (Phase 6C/6D).
+ * The server returns drafts; the PWA renders them as cards and commits on confirm
+ * through the existing authenticated hooks (createTask / logWorkout / createProposal).
+ */
+import type { TaskArea, TaskPriority } from "@/types/domain";
+
+export type AssistantRole = "user" | "assistant";
+
+export type AssistantMessage = {
+  id: string;
+  role: AssistantRole;
+  text: string;
+  /** Drafts attached to an assistant turn (omitted for user turns). */
+  drafts?: AssistantDrafts;
+  /** True while this assistant turn is still streaming/pending. */
+  pending?: boolean;
+};
+
+/** A task the assistant proposes. Structurally a superset of CapturePayload. */
+export type TaskDraft = {
+  title: string;
+  description?: string | null;
+  area: TaskArea;
+  streamId?: string | null;
+  projectId?: string | null;
+  goalId?: string | null;
+  priority?: TaskPriority;
+  due?: "today" | "tomorrow" | "backlog";
+  dueAt?: string | null;
+  effortMinutes?: number | null;
+  tags?: string[];
+};
+
+export type WorkoutDraftSet = { weightKg: number; reps: number; rpe?: number | null };
+export type WorkoutDraftEntry = {
+  exerciseName: string;
+  muscleGroup?: string | null;
+  sets: WorkoutDraftSet[];
+};
+export type WorkoutDraft = {
+  date?: string | null;
+  category?: string | null;
+  notes?: string | null;
+  entries: WorkoutDraftEntry[];
+};
+
+export type RescheduleDraft = {
+  title: string;
+  reason: string;
+  changes: string[];
+};
+
+export type AssistantDrafts = {
+  tasks: TaskDraft[];
+  workouts: WorkoutDraft[];
+  reschedules: RescheduleDraft[];
+};
+
+export type AssistantReply = {
+  reply: string;
+  drafts: AssistantDrafts;
+};
+
+/** Context the PWA assembles and sends so the model maps names → real ids. */
+export type BrainContext = {
+  today: string;
+  streams: { id: string; name: string }[];
+  projects: { id: string; name: string; streamId: string | null }[];
+  goals: { id: string; title: string; area: string }[];
+  people: { id: string; name: string }[];
+  exercises: { name: string; muscleGroup: string | null }[];
+  recentWorkouts: { exercise: string; muscleGroup: string | null; lastDate: string | null }[];
+  recentTasks: { title: string; status: string; area: string }[];
+};
