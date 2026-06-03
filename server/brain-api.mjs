@@ -642,14 +642,72 @@ async function handleAiChat(body) {
     messages,
     tool: ORBIT_RESPOND_TOOL,
   });
-  return {
-    reply: input.reply || "",
-    drafts: {
-      tasks: input.task_drafts ?? [],
-      workouts: input.workout_drafts ?? [],
-      reschedules: input.reschedule_drafts ?? [],
-    },
+  const fallbackTask = fallbackTaskDraft(messages[messages.length - 1]?.content || "", body.context);
+  const taskDrafts = input.task_drafts ?? [];
+  const workoutDrafts = input.workout_drafts ?? [];
+  const rescheduleDrafts = input.reschedule_drafts ?? [];
+  const drafts = {
+    tasks: taskDrafts.length || !fallbackTask ? taskDrafts : [fallbackTask],
+    workouts: workoutDrafts,
+    reschedules: rescheduleDrafts,
   };
+  return {
+    reply: safeDraftReply(input.reply || "", drafts, !!fallbackTask),
+    drafts,
+  };
+}
+
+function fallbackTaskDraft(message, context) {
+  const lower = String(message || "").toLowerCase();
+  if (!/\b(add|create|capture|new|remind)\b/.test(lower) || !/\b(task|todo|remind|buy|call|review|update|fix|write|send)\b/.test(lower)) {
+    return null;
+  }
+  if (/\b(workout|gym|bench|squat|deadlift|curl|press)\b/.test(lower)) return null;
+  if (/\b(postpone|move|reschedule|skip|blocked)\b/.test(lower)) return null;
+
+  const priority = lower.includes("high priority")
+    ? "High"
+    : lower.includes("low priority")
+      ? "Low"
+      : "Medium";
+  const area = lower.includes("personal") ? "Personal" : lower.includes("work") ? "Work" : "Personal";
+  const due = lower.includes("tomorrow") ? "tomorrow" : lower.includes("today") ? "today" : "backlog";
+  let title = String(message || "")
+    .replace(/^(please\s+)?(add|create|capture)\s+(a|an|one)?\s*/i, "")
+    .replace(/\b(low|medium|high)\s+priority\b/gi, "")
+    .replace(/\b(personal|work)\s+task\b/gi, "")
+    .replace(/\b(task|todo)\b/gi, "")
+    .replace(/\b(today|tomorrow)\b/gi, "")
+    .replace(/\s+/g, " ")
+    .replace(/^to\s+/i, "")
+    .replace(/[.?!]\s*$/, "")
+    .trim();
+  if (!title) title = "Review captured task";
+  title = title.charAt(0).toUpperCase() + title.slice(1);
+
+  return {
+    title,
+    description: `Captured from: "${message}"`,
+    area,
+    streamId: area === "Work" ? context?.streams?.[0]?.id ?? null : null,
+    projectId: null,
+    goalId: null,
+    priority,
+    due,
+    dueAt: null,
+    effortMinutes: null,
+    tags: [],
+  };
+}
+
+function safeDraftReply(reply, drafts, usedFallback) {
+  const hasDrafts = drafts.tasks.length > 0 || drafts.workouts.length > 0 || drafts.reschedules.length > 0;
+  if (usedFallback) return "I prepared a task draft for you to review before saving.";
+  if (!hasDrafts) return reply.replace(/\b(done|added|created|saved|logged|moved)\b/gi, "drafted").trim();
+  if (/\b(done|added|created|saved|logged|moved)\b/i.test(reply)) {
+    return "I prepared a reviewable draft. Confirm it in the app before anything is saved.";
+  }
+  return reply;
 }
 
 function textFromUiMessage(message) {
