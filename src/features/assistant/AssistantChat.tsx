@@ -1,4 +1,6 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport } from "ai";
 import { Send, Sparkles, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 
@@ -8,20 +10,25 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
-import type { AssistantMessage } from "@/types/assistant";
+import type { AssistantDrafts, OrbitChatMessage } from "@/types/assistant";
 import type { TaskArea } from "@/types/domain";
 import { useUiStore } from "@/store/uiStore";
 import { useCreateTask } from "@/hooks/useTasks";
-import { aiChat, brainConfigured, BrainUnavailableError, type ChatTurn } from "@/lib/brain";
+import { brainApiUrl, brainAuthHeaders, brainConfigured } from "@/lib/brain";
 import { useBrainContext } from "@/features/assistant/useBrainContext";
 import { TaskDraftCard } from "@/features/assistant/TaskDraftCard";
 import { WorkoutDraftCard } from "@/features/assistant/WorkoutDraftCard";
 import { RescheduleDraftCard } from "@/features/assistant/RescheduleDraftCard";
 
-const INTRO: AssistantMessage = {
+const INTRO: OrbitChatMessage = {
   id: "intro",
   role: "assistant",
-  text: "Hey — tell me what's on your mind. Describe a task (\"fix the payment retry bug, high priority, by tomorrow\") or log a workout (\"chest day — bench 35×8,8,6\") and I'll draft it for you to confirm.",
+  parts: [
+    {
+      type: "text",
+      text: "Hey — tell me what's on your mind. Describe a task (\"fix the payment retry bug, high priority, by tomorrow\") or log a workout (\"chest day — bench 35×8,8,6\") and I'll draft it for you to confirm.",
+    },
+  ],
 };
 
 export function AssistantChat() {
@@ -29,51 +36,45 @@ export function AssistantChat() {
   const close = useUiStore((s) => s.closeAssistant);
   const context = useBrainContext();
 
-  const [messages, setMessages] = useState<AssistantMessage[]>([INTRO]);
   const [input, setInput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [offline, setOffline] = useState(!brainConfigured);
-  const idRef = useRef(1);
-  const nextId = () => `m${idRef.current++}`;
+  const transport = useMemo(
+    () =>
+      new DefaultChatTransport<OrbitChatMessage>({
+        api: brainApiUrl ? `${brainApiUrl}/api/brain/ai-sdk-chat` : "/api/brain/ai-sdk-chat",
+        headers: brainAuthHeaders,
+        prepareSendMessagesRequest({ messages }) {
+          return {
+            headers: brainAuthHeaders(),
+            body: {
+              context,
+              messages: messages.filter((message) => message.id !== INTRO.id),
+            },
+          };
+        },
+      }),
+    [context],
+  );
+
+  const { messages, sendMessage, status, error, clearError } = useChat<OrbitChatMessage>({
+    messages: [INTRO],
+    transport,
+    onError(err) {
+      toast.error(err.message || "Orbit Brain is offline.");
+    },
+  });
+
+  const busy = status === "submitted" || status === "streaming";
+  const offline = !brainConfigured || status === "error";
 
   async function send(text: string) {
     const trimmed = text.trim();
     if (!trimmed || busy) return;
-
-    const userMsg: AssistantMessage = { id: nextId(), role: "user", text: trimmed };
-    const pendingId = nextId();
-    const history: ChatTurn[] = [...messages, userMsg]
-      .filter((m) => m.id !== "intro")
-      .map((m) => ({ role: m.role, content: m.text }));
-
-    setMessages((prev) => [...prev, userMsg, { id: pendingId, role: "assistant", text: "", pending: true }]);
-    setInput("");
-    setBusy(true);
-
-    try {
-      const res = await aiChat(history, context);
-      setOffline(false);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === pendingId ? { ...m, text: res.reply, drafts: res.drafts, pending: false } : m,
-        ),
-      );
-    } catch (err) {
-      if (err instanceof BrainUnavailableError) {
-        setOffline(true);
-        setMessages((prev) => prev.filter((m) => m.id !== pendingId));
-      } else {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === pendingId
-              ? { ...m, text: err instanceof Error ? err.message : "Something went wrong.", pending: false }
-              : m,
-          ),
-        );
-      }
-    } finally {
-      setBusy(false);
+    if (!brainConfigured) {
+      toast.error("Brain server not configured.");
+      return;
     }
+    setInput("");
+    await sendMessage({ text: trimmed });
   }
 
   function onSubmit(e: FormEvent) {
@@ -99,8 +100,15 @@ export function AssistantChat() {
             {messages.map((m) => (
               <MessageBlock key={m.id} message={m} />
             ))}
+            {status === "submitted" && (
+              <div className="flex justify-start">
+                <div className="max-w-[85%] rounded-2xl border bg-card px-3.5 py-2 text-sm text-foreground">
+                  <TypingDots />
+                </div>
+              </div>
+            )}
 
-            {offline && <OfflineNotice onRetry={() => setOffline(!brainConfigured)} />}
+            {offline && <OfflineNotice onRetry={clearError} error={error?.message} />}
           </div>
         </ScrollArea>
 
@@ -125,9 +133,27 @@ export function AssistantChat() {
   );
 }
 
-function MessageBlock({ message }: { message: AssistantMessage }) {
+function textFromMessage(message: OrbitChatMessage) {
+  return message.parts
+    .filter((part) => part.type === "text")
+    .map((part) => part.text)
+    .join("");
+}
+
+function draftsFromMessage(message: OrbitChatMessage): AssistantDrafts | undefined {
+  const drafts = message.parts
+    .filter(
+      (part): part is Extract<OrbitChatMessage["parts"][number], { type: "data-drafts" }> =>
+        part.type === "data-drafts",
+    )
+    .map((part) => part.data);
+  return drafts.length ? drafts[drafts.length - 1] : undefined;
+}
+
+function MessageBlock({ message }: { message: OrbitChatMessage }) {
   const isUser = message.role === "user";
-  const drafts = message.drafts;
+  const text = textFromMessage(message);
+  const drafts = draftsFromMessage(message);
   const hasDrafts =
     !!drafts && (drafts.tasks.length > 0 || drafts.workouts.length > 0 || drafts.reschedules.length > 0);
 
@@ -140,15 +166,15 @@ function MessageBlock({ message }: { message: AssistantMessage }) {
             isUser ? "bg-primary text-primary-foreground" : "border bg-card text-foreground",
           )}
         >
-          {message.pending ? <TypingDots /> : <p className="whitespace-pre-wrap">{message.text}</p>}
+          <p className="whitespace-pre-wrap">{text}</p>
         </div>
       </div>
 
       {hasDrafts && (
         <div className="space-y-2">
-          {drafts!.tasks.map((d, i) => <TaskDraftCard key={`t${i}`} draft={d} />)}
-          {drafts!.workouts.map((d, i) => <WorkoutDraftCard key={`w${i}`} draft={d} />)}
-          {drafts!.reschedules.map((d, i) => <RescheduleDraftCard key={`r${i}`} draft={d} />)}
+          {drafts.tasks.map((d, i) => <TaskDraftCard key={`t${i}`} draft={d} />)}
+          {drafts.workouts.map((d, i) => <WorkoutDraftCard key={`w${i}`} draft={d} />)}
+          {drafts.reschedules.map((d, i) => <RescheduleDraftCard key={`r${i}`} draft={d} />)}
         </div>
       )}
     </div>
@@ -171,7 +197,7 @@ function TypingDots() {
 
 /** Shown when the Brain server is unreachable: a retry + a minimal manual add so the
  *  owner is never fully blocked from capturing. */
-function OfflineNotice({ onRetry }: { onRetry: () => void }) {
+function OfflineNotice({ onRetry, error }: { onRetry: () => void; error?: string }) {
   const create = useCreateTask();
   const [title, setTitle] = useState("");
   const [area, setArea] = useState<TaskArea>("Work");
@@ -194,7 +220,7 @@ function OfflineNotice({ onRetry }: { onRetry: () => void }) {
         Assistant offline
       </div>
       <p className="text-xs text-amber-800/80">
-        Can't reach the Brain server. Start it on the OpenClaw machine, or add a task manually below.
+        {error || "Can't reach the Brain server. Start it on the OpenClaw machine, or add a task manually below."}
       </p>
       <div className="space-y-2">
         <Input

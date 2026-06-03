@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
+import { createUIMessageStream, pipeUIMessageStreamToResponse } from "ai";
 
 const port = Number(process.env.BRAIN_PORT || 8787);
 const host = process.env.BRAIN_HOST || "127.0.0.1";
@@ -82,6 +83,15 @@ function sendEmpty(res, status) {
     vary: "Origin",
   });
   res.end();
+}
+
+function corsHeaders(res) {
+  return {
+    "access-control-allow-origin": responseOrigin(res),
+    "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
+    "access-control-allow-headers": "content-type,authorization,mcp-protocol-version",
+    vary: "Origin",
+  };
 }
 
 function responseOrigin(res) {
@@ -642,6 +652,72 @@ async function handleAiChat(body) {
   };
 }
 
+function textFromUiMessage(message) {
+  if (typeof message?.content === "string") return message.content;
+  if (typeof message?.text === "string") return message.text;
+  if (!Array.isArray(message?.parts)) return "";
+  return message.parts
+    .filter((part) => part?.type === "text" && typeof part.text === "string")
+    .map((part) => part.text)
+    .join("\n");
+}
+
+function uiMessagesToChatTurns(messages) {
+  return (Array.isArray(messages) ? messages : [])
+    .filter((message) => message.role !== "system")
+    .map((message) => ({
+      role: message.role === "assistant" ? "assistant" : "user",
+      content: textFromUiMessage(message),
+    }))
+    .filter((message) => message.content.trim().length > 0);
+}
+
+function textChunks(text) {
+  const chunks = String(text || "").match(/.{1,36}(?:\s+|$)/g);
+  return chunks && chunks.length ? chunks : [String(text || "")];
+}
+
+async function aiSdkRoute(req, res) {
+  if (!authorized(req)) return send(res, 401, { error: "Unauthorized" });
+  try {
+    const body = await json(req);
+    const uiMessages = Array.isArray(body.messages) ? body.messages : [];
+    const stream = createUIMessageStream({
+      originalMessages: uiMessages,
+      async execute({ writer }) {
+        const result = await handleAiChat({
+          messages: uiMessagesToChatTurns(uiMessages),
+          context: body.context,
+        });
+        const textId = randomUUID();
+        writer.write({ type: "text-start", id: textId });
+        for (const chunk of textChunks(result.reply || "")) {
+          writer.write({ type: "text-delta", id: textId, delta: chunk });
+        }
+        writer.write({ type: "text-end", id: textId });
+        writer.write({ type: "data-drafts", id: randomUUID(), data: result.drafts });
+      },
+      onError(error) {
+        if (error instanceof AiUnavailableError) return "AI unavailable. Configure OpenClaw Gateway or ANTHROPIC_API_KEY on the Brain server.";
+        return error instanceof Error ? error.message : "AI request failed.";
+      },
+    });
+
+    return pipeUIMessageStreamToResponse({
+      response: res,
+      status: 200,
+      headers: corsHeaders(res),
+      stream,
+    });
+  } catch (error) {
+    if (error instanceof AiUnavailableError) {
+      return send(res, 503, { error: "AI unavailable. Configure OpenClaw Gateway or ANTHROPIC_API_KEY on the Brain server.", ai: false });
+    }
+    console.error("Brain AI SDK error:", error);
+    return send(res, 500, { error: error instanceof Error ? error.message : "AI request failed" });
+  }
+}
+
 const DUPLICATE_STOP_WORDS = new Set([
   "a",
   "add",
@@ -836,6 +912,7 @@ createServer(async (req, res) => {
       return send(res, 200, capture(body.message || "", body.source_channel || "pwa_chat"));
     }
     // --- Brain AI (Phase 6C): Claude-backed structured drafts ---------------
+    if (req.method === "POST" && url.pathname === "/api/brain/ai-sdk-chat") return aiSdkRoute(req, res);
     if (req.method === "POST" && url.pathname === "/api/brain/ai-chat") return aiRoute(req, res, handleAiChat);
     if (req.method === "POST" && url.pathname === "/api/brain/brief") return aiRoute(req, res, handleBrief);
     if (req.method === "POST" && url.pathname === "/api/brain/weekly-review") return aiRoute(req, res, handleWeeklyReview);

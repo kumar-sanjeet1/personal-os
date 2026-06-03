@@ -4,6 +4,7 @@
  * through the existing authenticated hooks (createTask / logWorkout / createProposal).
  */
 import type { TaskArea, TaskPriority } from "@/types/domain";
+import type { UIMessage } from "ai";
 
 export type AssistantRole = "user" | "assistant";
 
@@ -61,6 +62,8 @@ export type AssistantReply = {
   reply: string;
   drafts: AssistantDrafts;
 };
+
+export type OrbitChatMessage = UIMessage<unknown, { drafts: AssistantDrafts }>;
 
 /** Context the PWA assembles and sends so the model maps names → real ids. */
 export type BrainContext = {

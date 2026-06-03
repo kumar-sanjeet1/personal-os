@@ -18,6 +18,7 @@
     "openclaw:update": "bash scripts/openclaw/update.sh"
   },
   "dependencies": {
+    "@ai-sdk/react": "^3.0.197",
     "@anthropic-ai/sdk": "^0.100.1",
     "@fontsource-variable/inter": "^5.2.8",
     "@radix-ui/react-accordion": "^1.2.12",
@@ -36,6 +37,7 @@
     "@radix-ui/react-tooltip": "^1.2.8",
     "@supabase/supabase-js": "^2.106.2",
     "@tanstack/react-query": "^5.100.14",
+    "ai": "^6.0.195",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.468.0",

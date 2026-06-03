@@ -78,6 +78,20 @@ This shares the OpenClaw agent identity and workspace memory, while the Brain AP
 still keeps PWA changes as reviewable drafts. The PWA commits only after the
 owner confirms in the app.
 
+The Orbit chat drawer uses the Vercel AI SDK transport against:
+
+```text
+POST /api/brain/ai-sdk-chat
+```
+
+That endpoint streams AI SDK UI message chunks and attaches Orbit drafts as a
+`data-drafts` part. The older JSON endpoint remains available for non-streaming
+callers:
+
+```text
+POST /api/brain/ai-chat
+```
+
 ## External task mutations
 
 Tasks do not have to be updated manually through the PWA. Any trusted local

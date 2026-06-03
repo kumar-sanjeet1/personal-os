@@ -24,6 +24,9 @@ function authHeaders(): Record<string, string> {
   return headers;
 }
 
+export const brainApiUrl = BASE;
+export const brainAuthHeaders = authHeaders;
+
 async function post<T>(path: string, body: unknown): Promise<T> {
   if (!brainConfigured) {
     throw new BrainUnavailableError("Brain server not configured (set VITE_BRAIN_API_URL).");
