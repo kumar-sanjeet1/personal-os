@@ -58,13 +58,25 @@ running on the host:
 OPENCLAW_GATEWAY_URL=http://127.0.0.1:18789
 OPENCLAW_GATEWAY_TOKEN=...
 OPENCLAW_MODEL=openclaw/orbit
+OPENCLAW_MESSAGE_CHANNEL=orbit-brain
 ```
 
 The Gateway Chat Completions endpoint must be enabled in OpenClaw. Keep the
-Gateway on loopback: its bearer token is an operator credential. Route Orbit to
-a dedicated `orbit` OpenClaw agent with `tools.profile: "minimal"` and
-`tools.deny: ["bundle-mcp"]`. Do not route PWA chat through your full-access
-default agent: Orbit drafts require review before any mutation.
+Gateway on loopback: its bearer token is an operator credential. For isolated
+drafting, route Orbit to the dedicated `orbit` OpenClaw agent with
+`tools.profile: "minimal"` and `tools.deny: ["bundle-mcp"]`.
+
+If Telegram already has the owner context you want Orbit to share, route Orbit
+through the same Personal OS agent instead:
+
+```env
+OPENCLAW_MODEL=openclaw/main
+OPENCLAW_MESSAGE_CHANNEL=personal-os
+```
+
+This shares the OpenClaw agent identity and workspace memory, while the Brain API
+still keeps PWA changes as reviewable drafts. The PWA commits only after the
+owner confirms in the app.
 
 ## External task mutations
 

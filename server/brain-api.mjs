@@ -298,6 +298,7 @@ const OPENCLAW_GATEWAY_URL = (process.env.OPENCLAW_GATEWAY_URL || "").replace(/\
 const OPENCLAW_GATEWAY_TOKEN = process.env.OPENCLAW_GATEWAY_TOKEN || "";
 const OPENCLAW_MODEL = process.env.OPENCLAW_MODEL || "openclaw/default";
 const OPENCLAW_BACKEND_MODEL = process.env.OPENCLAW_BACKEND_MODEL || "";
+const OPENCLAW_MESSAGE_CHANNEL = process.env.OPENCLAW_MESSAGE_CHANNEL || "orbit-brain";
 const AI_PROVIDER = OPENCLAW_GATEWAY_URL && OPENCLAW_GATEWAY_TOKEN
   ? "openclaw-gateway"
   : process.env.ANTHROPIC_API_KEY
@@ -548,7 +549,7 @@ async function runOpenClawChat({ system, messages, tools, toolChoice, maxTokens 
   const headers = {
     authorization: `Bearer ${OPENCLAW_GATEWAY_TOKEN}`,
     "content-type": "application/json",
-    "x-openclaw-message-channel": "orbit-brain",
+    "x-openclaw-message-channel": OPENCLAW_MESSAGE_CHANNEL,
   };
   if (OPENCLAW_BACKEND_MODEL) headers["x-openclaw-model"] = OPENCLAW_BACKEND_MODEL;
 

@@ -152,6 +152,23 @@ implemented so deploy verification fails if durable storage regresses.
 - [ ] Store only stable personal preferences in OpenClaw Markdown memory; keep
       task state and company history in Supabase.
 
+### Shared Agent Identity
+
+Orbit PWA and Telegram can either use separate OpenClaw agents or act as two
+interfaces to the same Personal OS assistant. For the shared-agent mode, set the
+Brain service to use the same OpenClaw route as Telegram:
+
+```env
+OPENCLAW_MODEL=openclaw/main
+OPENCLAW_MESSAGE_CHANNEL=personal-os
+```
+
+This gives Orbit access to the same OpenClaw workspace memory (`MEMORY.md`,
+`Business/`, `Personal/`, project notes, and stable preferences) that the
+Telegram agent uses. The Brain API still wraps model output in reviewable drafts,
+so app-side task creation, rescheduling, and workout logging remain
+suggest-then-approve.
+
 ### Import Existing Progress
 
 - [ ] Import the last 8-12 weeks of product notes, task lists, and reviews.
