@@ -677,18 +677,29 @@ function findRecentDuplicate(message, context) {
   if (messageTokens.size < 2) return null;
   const tasks = Array.isArray(context?.recentTasks) ? context.recentTasks : [];
   let best = null;
+  const normalizedMessage = normalizeForDuplicate(message);
   for (const task of tasks) {
     const titleTokens = tokenizeForDuplicate(task.title);
     if (titleTokens.size < 2) continue;
+    const normalizedTitle = normalizeForDuplicate(task.title);
     const overlap = [...titleTokens].filter((token) => messageTokens.has(token)).length;
     const coverage = overlap / titleTokens.size;
     const precision = overlap / messageTokens.size;
-    const exactTitle = String(message || "").toLowerCase().includes(String(task.title || "").toLowerCase());
+    const exactTitle = normalizedMessage.includes(normalizedTitle);
     if (!exactTitle && coverage < 0.75 && !(coverage >= 0.6 && precision >= 0.45)) continue;
-    const score = exactTitle ? 1 : coverage + precision;
+    const statusBoost = ["todo", "progress", "in_progress", "blocked"].includes(String(task.status || "").toLowerCase()) ? 0.25 : 0;
+    const score = exactTitle ? 10 + statusBoost : coverage + precision + statusBoost;
     if (!best || score > best.score) best = { ...task, score };
   }
   return best;
+}
+
+function normalizeForDuplicate(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 async function handleBrief(body) {
