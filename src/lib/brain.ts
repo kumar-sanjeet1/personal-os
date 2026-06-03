@@ -2,6 +2,8 @@
  * Client for the Orbit Brain AI server (Phase 6C). The Anthropic key stays on the
  * server; here we only send context + chat history and receive structured drafts.
  * Configure with VITE_BRAIN_API_URL (+ optional VITE_BRAIN_TOKEN shared secret).
+ * When no URL is set, the browser uses the current origin. This lets nginx
+ * keep the Brain token server-side while proxying /api/brain/* privately.
  */
 import type {
   AssistantReply,
@@ -9,7 +11,8 @@ import type {
   RescheduleDraft,
 } from "@/types/assistant";
 
-const BASE = (import.meta.env.VITE_BRAIN_API_URL ?? "").replace(/\/$/, "");
+const CONFIGURED_BASE = (import.meta.env.VITE_BRAIN_API_URL ?? "").replace(/\/$/, "");
+const BASE = CONFIGURED_BASE || (typeof window !== "undefined" ? window.location.origin : "");
 const TOKEN = import.meta.env.VITE_BRAIN_TOKEN;
 
 /** True when a Brain server URL is configured. */
