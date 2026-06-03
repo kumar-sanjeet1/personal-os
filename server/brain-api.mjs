@@ -462,14 +462,13 @@ function systemWithContext(staticText, context) {
 async function runForcedTool({ model, system, messages, tool, maxTokens = 1200 }) {
   if (AI_PROVIDER === "openclaw-gateway") {
     const response = await runOpenClawChat({
-      system,
+      system: jsonSystem(system, tool),
       messages,
-      tools: [tool],
-      toolChoice: { type: "function", function: { name: tool.name } },
       maxTokens,
     });
-    const call = response.tool_calls?.find((item) => item.function?.name === tool.name);
-    if (!call && tool.name === "orbit_respond") {
+    const input = parseJsonObject(response.content);
+    if (input) return input;
+    if (tool.name === "orbit_respond") {
       return {
         reply: typeof response.content === "string" ? response.content : "I need a little more detail before drafting that.",
         task_drafts: [],
@@ -477,8 +476,7 @@ async function runForcedTool({ model, system, messages, tool, maxTokens = 1200 }
         reschedule_drafts: [],
       };
     }
-    if (!call) throw new Error("OpenClaw did not return the expected tool call.");
-    return JSON.parse(call.function.arguments || "{}");
+    throw new Error("OpenClaw did not return valid structured JSON.");
   }
 
   const client = await getAnthropic();
@@ -494,6 +492,29 @@ async function runForcedTool({ model, system, messages, tool, maxTokens = 1200 }
   const block = res.content.find((b) => b.type === "tool_use" && b.name === tool.name);
   if (!block) throw new Error("Model did not return the expected tool call.");
   return block.input;
+}
+
+function jsonSystem(system, tool) {
+  return `${systemText(system)}
+
+OpenClaw Gateway response format override:
+- Do not call external tools.
+- Return only a valid JSON object with no markdown fences, no prose, and no extra keys.
+- The JSON object must be the input that would have been passed to "${tool.name}".
+- Required JSON schema:
+${JSON.stringify(tool.input_schema)}`;
+}
+
+function parseJsonObject(text) {
+  if (typeof text !== "string") return null;
+  const trimmed = text.trim();
+  const raw = trimmed.startsWith("{") ? trimmed : trimmed.slice(trimmed.indexOf("{"), trimmed.lastIndexOf("}") + 1);
+  if (!raw || raw[0] !== "{") return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
 }
 
 /** Plain-text completion (used for the daily brief). */
