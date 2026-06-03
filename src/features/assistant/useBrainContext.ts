@@ -53,6 +53,8 @@ export function useBrainContext(): BrainContext {
 
       return {
         today: localIsoDate(),
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        timezoneOffsetMinutes: new Date().getTimezoneOffset(),
         sourceStatus: {
           tasksLoaded: tasks.isSuccess,
           streamsLoaded: streams.isSuccess,

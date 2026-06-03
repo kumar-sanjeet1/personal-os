@@ -78,6 +78,8 @@ export type OrbitChatMessage = UIMessage<unknown, { drafts: AssistantDrafts }>;
 /** Context the PWA assembles and sends so the model maps names → real ids. */
 export type BrainContext = {
   today: string;
+  timeZone?: string;
+  timezoneOffsetMinutes?: number;
   sourceStatus?: {
     tasksLoaded: boolean;
     streamsLoaded: boolean;

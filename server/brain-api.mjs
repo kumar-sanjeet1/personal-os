@@ -767,17 +767,42 @@ function inferRescheduledDueAt(message, task, context) {
   const targetTime = parseTargetTime(message);
   if (!targetTime) return null;
 
-  const base = task?.dueAt ? new Date(task.dueAt) : new Date(`${context?.today || new Date().toISOString().slice(0, 10)}T17:00:00`);
+  const offsetMinutes = Number.isFinite(context?.timezoneOffsetMinutes)
+    ? Number(context.timezoneOffsetMinutes)
+    : new Date().getTimezoneOffset();
+  const base = task?.dueAt ? new Date(task.dueAt) : localDateTimeToUtc(context?.today || new Date().toISOString().slice(0, 10), 17, 0, offsetMinutes);
   if (Number.isNaN(base.getTime())) return null;
-  if (/\btomorrow\b/.test(lower)) base.setDate(base.getDate() + 1);
-  if (/\btoday\b/.test(lower)) {
-    const today = new Date(`${context?.today || new Date().toISOString().slice(0, 10)}T00:00:00`);
-    if (!Number.isNaN(today.getTime())) {
-      base.setFullYear(today.getFullYear(), today.getMonth(), today.getDate());
-    }
+  const localBase = utcToOffsetParts(base, offsetMinutes);
+  if (/\btomorrow\b/.test(lower)) {
+    const tomorrow = new Date(Date.UTC(localBase.year, localBase.month, localBase.day + 1));
+    localBase.year = tomorrow.getUTCFullYear();
+    localBase.month = tomorrow.getUTCMonth();
+    localBase.day = tomorrow.getUTCDate();
   }
-  base.setHours(targetTime.hour, targetTime.minute, 0, 0);
-  return base.toISOString();
+  if (/\btoday\b/.test(lower)) {
+    const [year, month, day] = String(context?.today || "").split("-").map(Number);
+    if (year && month && day) Object.assign(localBase, { year, month: month - 1, day });
+  }
+  return localPartsToUtc(localBase.year, localBase.month, localBase.day, targetTime.hour, targetTime.minute, offsetMinutes).toISOString();
+}
+
+function utcToOffsetParts(date, offsetMinutes) {
+  const local = new Date(date.getTime() - offsetMinutes * 60_000);
+  return {
+    year: local.getUTCFullYear(),
+    month: local.getUTCMonth(),
+    day: local.getUTCDate(),
+  };
+}
+
+function localDateTimeToUtc(localDate, hour, minute, offsetMinutes) {
+  const [year, month, day] = String(localDate || "").split("-").map(Number);
+  if (!year || !month || !day) return new Date(Number.NaN);
+  return localPartsToUtc(year, month - 1, day, hour, minute, offsetMinutes);
+}
+
+function localPartsToUtc(year, month, day, hour, minute, offsetMinutes) {
+  return new Date(Date.UTC(year, month, day, hour, minute, 0, 0) + offsetMinutes * 60_000);
 }
 
 function parseTargetTime(message) {
