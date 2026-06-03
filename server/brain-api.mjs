@@ -679,9 +679,9 @@ function fallbackTaskDraft(message, context) {
     .replace(/\b(task|todo)\b/gi, "")
     .replace(/\b(today|tomorrow)\b/gi, "")
     .replace(/\s+/g, " ")
-    .replace(/^to\s+/i, "")
     .replace(/[.?!]\s*$/, "")
-    .trim();
+    .trim()
+    .replace(/^to\s+/i, "");
   if (!title) title = "Review captured task";
   title = title.charAt(0).toUpperCase() + title.slice(1);
 
