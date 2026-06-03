@@ -160,6 +160,10 @@ export function skipTask(id: string, note?: string): Promise<Task> {
   return mutateTask(id, { status: "skipped" }, { eventType: "skipped", note, after: { status: "skipped" } });
 }
 
+export function rescheduleTask(id: string, dueAt: string, note?: string): Promise<Task> {
+  return mutateTask(id, { due_at: dueAt }, { eventType: "rescheduled", note, after: { due_at: dueAt }, source: "pwa_chat" });
+}
+
 /** Note-only action: no status change, just an audit event. */
 export async function addTaskNote(id: string, ownerId: string, note: string): Promise<void> {
   if (DEMO) return demoAddTaskNote(id, note);

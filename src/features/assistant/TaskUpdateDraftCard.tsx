@@ -3,7 +3,7 @@ import { Check, FilePenLine, X } from "lucide-react";
 import { toast } from "sonner";
 
 import type { TaskUpdateDraft } from "@/types/assistant";
-import { useAddTaskNote, useBlockTask, useCompleteTask, useSkipTask } from "@/hooks/useTasks";
+import { useAddTaskNote, useBlockTask, useCompleteTask, useRescheduleTask, useSkipTask } from "@/hooks/useTasks";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +14,7 @@ const ACTION_LABEL: Record<TaskUpdateDraft["action"], string> = {
   complete: "Mark complete",
   block: "Mark blocked",
   skip: "Skip task",
+  reschedule: "Change time",
 };
 
 export function TaskUpdateDraftCard({ draft }: { draft: TaskUpdateDraft }) {
@@ -21,15 +22,20 @@ export function TaskUpdateDraftCard({ draft }: { draft: TaskUpdateDraft }) {
   const complete = useCompleteTask();
   const block = useBlockTask();
   const skip = useSkipTask();
+  const reschedule = useRescheduleTask();
   const [state, setState] = useState<"draft" | "committed" | "dismissed">("draft");
   const [note, setNote] = useState(draft.note ?? "");
 
-  const pending = addNote.isPending || complete.isPending || block.isPending || skip.isPending;
+  const pending = addNote.isPending || complete.isPending || block.isPending || skip.isPending || reschedule.isPending;
 
   async function confirm() {
     const cleanNote = note.trim();
     if (draft.action === "add_note" && !cleanNote) {
       toast.error("Add a note before confirming.");
+      return;
+    }
+    if (draft.action === "reschedule" && !draft.dueAt) {
+      toast.error("I need a target time before rescheduling.");
       return;
     }
 
@@ -38,6 +44,9 @@ export function TaskUpdateDraftCard({ draft }: { draft: TaskUpdateDraft }) {
       if (draft.action === "complete") await complete.mutateAsync({ id: draft.taskId, note: cleanNote || undefined });
       if (draft.action === "block") await block.mutateAsync({ id: draft.taskId, note: cleanNote || undefined });
       if (draft.action === "skip") await skip.mutateAsync({ id: draft.taskId, note: cleanNote || undefined });
+      if (draft.action === "reschedule") {
+        await reschedule.mutateAsync({ id: draft.taskId, dueAt: draft.dueAt as string, note: cleanNote || undefined });
+      }
       setState("committed");
       toast.success("Task updated.");
     } catch (err) {
@@ -54,6 +63,7 @@ export function TaskUpdateDraftCard({ draft }: { draft: TaskUpdateDraft }) {
         <div className="text-sm font-medium text-foreground">{draft.taskTitle}</div>
         <div className="flex flex-wrap gap-1.5">
           <Badge variant="neutral">{ACTION_LABEL[draft.action]}</Badge>
+          {draft.dueAt && <Badge variant="success">{formatDateTime(draft.dueAt)}</Badge>}
           {draft.rationale && <Badge variant="warning">{draft.rationale}</Badge>}
         </div>
       </div>
@@ -75,4 +85,15 @@ export function TaskUpdateDraftCard({ draft }: { draft: TaskUpdateDraft }) {
       </div>
     </DraftShell>
   );
+}
+
+function formatDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "New time set";
+  return date.toLocaleString(undefined, {
+    weekday: "short",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
 }

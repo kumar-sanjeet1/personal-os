@@ -412,7 +412,8 @@ const TASK_UPDATE_DRAFT_SCHEMA = {
   properties: {
     taskId: { type: "string" },
     taskTitle: { type: "string" },
-    action: { type: "string", enum: ["add_note", "complete", "block", "skip"] },
+    action: { type: "string", enum: ["add_note", "complete", "block", "skip", "reschedule"] },
+    dueAt: nullableString,
     note: nullableString,
     rationale: nullableString,
   },
@@ -463,7 +464,7 @@ Rules:
 - Put a short, friendly message in "reply". Never claim you created, saved, logged, or moved anything — the owner confirms every draft in the app.
 - Treat CONTEXT from the Orbit PWA as the current source of truth for tasks, goals, projects, habits, workouts, and people. OpenClaw workspace memory is helpful background, but if it conflicts with CONTEXT, CONTEXT wins.
 - When the owner asks about current todos, pending issues, meetings, today's tasks, tomorrow's tasks, overdue work, blockers, or what to do next, answer from CONTEXT.taskSummary, CONTEXT.todayTasks, CONTEXT.tomorrowTasks, and CONTEXT.openTasks. Meetings are currently stored as tasks, so search task titles and descriptions for meeting-like terms. If CONTEXT.sourceStatus.tasksLoaded is false and no task arrays are available, say task context is still loading instead of guessing from memory.
-- When the owner wants to update an existing task, prefer task_update_drafts using only task ids present in CONTEXT. Examples: add a note/comment, mark done/complete, mark blocked, or skip. Never directly claim the update was saved; the owner confirms the update card in the app.
+- When the owner wants to update an existing task, prefer task_update_drafts using only task ids present in CONTEXT. Examples: add a note/comment, mark done/complete, mark blocked, skip, or change the scheduled time. For time changes, include dueAt as an ISO timestamp. Never directly claim the update was saved; the owner confirms the update card in the app.
 - Before adding a task_draft, compare the request with CONTEXT.recentTasks. If an active or completed task already covers the same work, do NOT add a duplicate draft. Instead, put a source-linked warning in "reply" using the matching task title, status, id when present, and suggest adding a note, reopening, or rescheduling the existing item.
 - Add a task_draft only when the owner describes work to do and no recent task already covers it. Write a clear imperative "title" and a 1–3 sentence "description" capturing intent and the definition of done.
 - Set "area" to "Work" when it relates to a company stream/project, otherwise "Personal".
@@ -732,28 +733,67 @@ function fallbackTaskDraft(message, context) {
 function inferTaskUpdateDraft(message, context) {
   const lower = String(message || "").toLowerCase();
   const wantsUpdate =
-    /\b(add|append|note|comment|update|progress|mark|complete|completed|done|finish|finished|block|blocked|stuck|skip|skipped)\b/.test(lower) &&
+    /\b(add|append|note|comment|update|progress|mark|complete|completed|done|finish|finished|block|blocked|stuck|skip|skipped|change|move|reschedule|postpone|prepone|time)\b/.test(lower) &&
     !/\b(create|capture|new task|new todo)\b/.test(lower);
   if (!wantsUpdate) return null;
 
   const task = findReferencedTask(message, context);
   if (!task?.id) return null;
 
+  const dueAt = inferRescheduledDueAt(message, task, context);
   const action = /\b(skip|skipped)\b/.test(lower)
     ? "skip"
     : /\b(block|blocked|stuck)\b/.test(lower)
       ? "block"
       : /\b(complete|completed|done|finish|finished)\b/.test(lower)
         ? "complete"
+        : dueAt
+          ? "reschedule"
         : "add_note";
   const note = extractUpdateNote(message, task);
   return {
     taskId: task.id,
     taskTitle: task.title || "Selected task",
     action,
+    dueAt: dueAt ?? null,
     note,
-    rationale: action === "add_note" ? "Append to timeline" : "Status update",
+    rationale: action === "reschedule" ? "Schedule change" : action === "add_note" ? "Append to timeline" : "Status update",
   };
+}
+
+function inferRescheduledDueAt(message, task, context) {
+  const lower = String(message || "").toLowerCase();
+  if (!/\b(change|move|reschedule|postpone|prepone|time|shift)\b/.test(lower)) return null;
+  const targetTime = parseTargetTime(message);
+  if (!targetTime) return null;
+
+  const base = task?.dueAt ? new Date(task.dueAt) : new Date(`${context?.today || new Date().toISOString().slice(0, 10)}T17:00:00`);
+  if (Number.isNaN(base.getTime())) return null;
+  if (/\btomorrow\b/.test(lower)) base.setDate(base.getDate() + 1);
+  if (/\btoday\b/.test(lower)) {
+    const today = new Date(`${context?.today || new Date().toISOString().slice(0, 10)}T00:00:00`);
+    if (!Number.isNaN(today.getTime())) {
+      base.setFullYear(today.getFullYear(), today.getMonth(), today.getDate());
+    }
+  }
+  base.setHours(targetTime.hour, targetTime.minute, 0, 0);
+  return base.toISOString();
+}
+
+function parseTargetTime(message) {
+  const lower = String(message || "").toLowerCase();
+  const toTimeMatch = lower.match(/\b(?:to|at|by)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/);
+  const anyAmPmMatch = lower.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/g);
+  const raw = toTimeMatch?.[0] || (anyAmPmMatch ? anyAmPmMatch[anyAmPmMatch.length - 1] : "");
+  const match = raw.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)/);
+  if (!match) return null;
+  let hour = Number(match[1]);
+  const minute = Number(match[2] || 0);
+  const meridian = match[3];
+  if (hour < 1 || hour > 12 || minute < 0 || minute > 59) return null;
+  if (meridian === "pm" && hour !== 12) hour += 12;
+  if (meridian === "am" && hour === 12) hour = 0;
+  return { hour, minute };
 }
 
 function findReferencedTask(message, context) {

@@ -55,7 +55,8 @@ export type RescheduleDraft = {
 export type TaskUpdateDraft = {
   taskId: string;
   taskTitle: string;
-  action: "add_note" | "complete" | "block" | "skip";
+  action: "add_note" | "complete" | "block" | "skip" | "reschedule";
+  dueAt?: string | null;
   note?: string | null;
   rationale?: string | null;
 };

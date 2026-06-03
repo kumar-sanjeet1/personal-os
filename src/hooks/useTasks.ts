@@ -7,6 +7,7 @@ import {
   completeTask,
   blockTask,
   skipTask,
+  rescheduleTask,
   addTaskNote,
   createTask,
   type TaskFilters,
@@ -80,6 +81,18 @@ function useTaskStatusMutation(
 export const useCompleteTask = () => useTaskStatusMutation(completeTask, "done");
 export const useBlockTask = () => useTaskStatusMutation(blockTask, "blocked");
 export const useSkipTask = () => useTaskStatusMutation(skipTask, "skipped");
+
+export function useRescheduleTask() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, dueAt, note }: { id: string; dueAt: string; note?: string }) =>
+      rescheduleTask(id, dueAt, note),
+    onSuccess: (_data, { id }) => {
+      qc.invalidateQueries({ queryKey: taskKeys.all });
+      qc.invalidateQueries({ queryKey: taskKeys.events(id) });
+    },
+  });
+}
 
 export function useAddTaskNote() {
   const qc = useQueryClient();
