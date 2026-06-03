@@ -71,5 +71,15 @@ export type BrainContext = {
   people: { id: string; name: string }[];
   exercises: { name: string; muscleGroup: string | null }[];
   recentWorkouts: { exercise: string; muscleGroup: string | null; lastDate: string | null }[];
-  recentTasks: { title: string; status: string; area: string }[];
+  recentTasks: {
+    id: string;
+    title: string;
+    status: string;
+    area: string;
+    streamId: string | null;
+    projectId: string | null;
+    goalId: string | null;
+    priority: string;
+    dueAt: string | null;
+  }[];
 };

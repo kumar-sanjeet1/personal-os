@@ -30,14 +30,23 @@ export function useBrainContext(): BrainContext {
       goals: (goals.data ?? []).map((g) => ({ id: g.id, title: g.title, area: String(g.area) })),
       people: (people.data ?? []).map((p) => ({ id: p.id, name: p.name })),
       exercises: (exercises.data ?? []).map((e) => ({ name: e.name, muscleGroup: e.muscleGroup })),
-      recentWorkouts: (performances.data ?? [])
-        .slice(0, 12)
-        .map((p) => ({ exercise: p.exerciseName, muscleGroup: p.muscleGroup, lastDate: p.lastDate })),
-      recentTasks: (tasks.data ?? [])
-        .filter((t) => t.status !== "done")
-        .slice(0, 15)
-        .map((t) => ({ title: t.title, status: t.status, area: t.area })),
-    }),
+	      recentWorkouts: (performances.data ?? [])
+	        .slice(0, 12)
+	        .map((p) => ({ exercise: p.exerciseName, muscleGroup: p.muscleGroup, lastDate: p.lastDate })),
+	      recentTasks: (tasks.data ?? [])
+	        .slice(0, 30)
+	        .map((t) => ({
+	          id: t.id,
+	          title: t.title,
+	          status: t.status,
+	          area: t.area,
+	          streamId: t.streamId ?? null,
+	          projectId: t.projectId ?? null,
+	          goalId: t.goalId ?? null,
+	          priority: t.priority,
+	          dueAt: t.dueAt ?? null,
+	        })),
+	    }),
     [streams.data, projects.data, goals.data, people.data, tasks.data, exercises.data, performances.data],
   );
 }
