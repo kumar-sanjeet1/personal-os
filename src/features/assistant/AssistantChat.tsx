@@ -18,6 +18,7 @@ import { useCreateTask } from "@/hooks/useTasks";
 import { brainApiUrl, brainAuthHeaders, brainConfigured } from "@/lib/brain";
 import { useBrainContext } from "@/features/assistant/useBrainContext";
 import { TaskDraftCard } from "@/features/assistant/TaskDraftCard";
+import { TaskUpdateDraftCard } from "@/features/assistant/TaskUpdateDraftCard";
 import { WorkoutDraftCard } from "@/features/assistant/WorkoutDraftCard";
 import { RescheduleDraftCard } from "@/features/assistant/RescheduleDraftCard";
 
@@ -34,6 +35,13 @@ const INTRO: OrbitChatMessage = {
 
 const CHAT_STORAGE_KEY = "orbit.brain.chat.v1";
 
+function textOnlyMessage(message: OrbitChatMessage): OrbitChatMessage {
+  return {
+    ...message,
+    parts: message.parts.filter((part) => part.type === "text"),
+  };
+}
+
 function readStoredChatMessages(): OrbitChatMessage[] {
   if (typeof window === "undefined") return [INTRO];
   try {
@@ -46,7 +54,7 @@ function readStoredChatMessages(): OrbitChatMessage[] {
       const candidate = message as Partial<OrbitChatMessage>;
       return typeof candidate.id === "string" && (candidate.role === "user" || candidate.role === "assistant") && Array.isArray(candidate.parts);
     });
-    return [INTRO, ...stored.filter((message) => message.id !== INTRO.id)];
+    return [INTRO, ...stored.filter((message) => message.id !== INTRO.id).map(textOnlyMessage)];
   } catch {
     return [INTRO];
   }
@@ -56,7 +64,7 @@ function persistChatMessages(messages: OrbitChatMessage[]) {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(
     CHAT_STORAGE_KEY,
-    JSON.stringify(messages.filter((message) => message.id !== INTRO.id).slice(-80)),
+    JSON.stringify(messages.filter((message) => message.id !== INTRO.id).map(textOnlyMessage).slice(-80)),
   );
 }
 
@@ -219,7 +227,14 @@ function draftsFromMessage(message: OrbitChatMessage): AssistantDrafts | undefin
         part.type === "data-drafts",
     )
     .map((part) => part.data);
-  return drafts.length ? drafts[drafts.length - 1] : undefined;
+  const latest = drafts.length ? drafts[drafts.length - 1] : undefined;
+  if (!latest) return undefined;
+  return {
+    tasks: latest.tasks ?? [],
+    taskUpdates: latest.taskUpdates ?? [],
+    workouts: latest.workouts ?? [],
+    reschedules: latest.reschedules ?? [],
+  };
 }
 
 function MessageBlock({ message }: { message: OrbitChatMessage }) {
@@ -227,7 +242,11 @@ function MessageBlock({ message }: { message: OrbitChatMessage }) {
   const text = textFromMessage(message);
   const drafts = draftsFromMessage(message);
   const hasDrafts =
-    !!drafts && (drafts.tasks.length > 0 || drafts.workouts.length > 0 || drafts.reschedules.length > 0);
+    !!drafts &&
+    (drafts.tasks.length > 0 ||
+      drafts.taskUpdates.length > 0 ||
+      drafts.workouts.length > 0 ||
+      drafts.reschedules.length > 0);
 
   return (
     <div className="space-y-2">
@@ -245,6 +264,7 @@ function MessageBlock({ message }: { message: OrbitChatMessage }) {
       {hasDrafts && (
         <div className="space-y-2">
           {drafts.tasks.map((d, i) => <TaskDraftCard key={`t${i}`} draft={d} />)}
+          {drafts.taskUpdates.map((d, i) => <TaskUpdateDraftCard key={`tu${i}`} draft={d} />)}
           {drafts.workouts.map((d, i) => <WorkoutDraftCard key={`w${i}`} draft={d} />)}
           {drafts.reschedules.map((d, i) => <RescheduleDraftCard key={`r${i}`} draft={d} />)}
         </div>

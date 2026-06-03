@@ -407,15 +407,28 @@ const RESCHEDULE_DRAFT_SCHEMA = {
   required: ["title", "reason", "changes"],
 };
 
+const TASK_UPDATE_DRAFT_SCHEMA = {
+  type: "object",
+  properties: {
+    taskId: { type: "string" },
+    taskTitle: { type: "string" },
+    action: { type: "string", enum: ["add_note", "complete", "block", "skip"] },
+    note: nullableString,
+    rationale: nullableString,
+  },
+  required: ["taskId", "taskTitle", "action"],
+};
+
 const ORBIT_RESPOND_TOOL = {
   name: "orbit_respond",
   description:
-    "Reply to the owner and optionally attach structured drafts (tasks, workouts, reschedules) for them to review and commit.",
+    "Reply to the owner and optionally attach structured drafts (tasks, existing task updates, workouts, reschedules) for them to review and commit.",
   input_schema: {
     type: "object",
     properties: {
       reply: { type: "string", description: "Short, friendly conversational reply shown to the owner" },
       task_drafts: { type: "array", items: TASK_DRAFT_SCHEMA },
+      task_update_drafts: { type: "array", items: TASK_UPDATE_DRAFT_SCHEMA },
       workout_drafts: { type: "array", items: WORKOUT_DRAFT_SCHEMA },
       reschedule_drafts: { type: "array", items: RESCHEDULE_DRAFT_SCHEMA },
     },
@@ -450,6 +463,7 @@ Rules:
 - Put a short, friendly message in "reply". Never claim you created, saved, logged, or moved anything — the owner confirms every draft in the app.
 - Treat CONTEXT from the Orbit PWA as the current source of truth for tasks, goals, projects, habits, workouts, and people. OpenClaw workspace memory is helpful background, but if it conflicts with CONTEXT, CONTEXT wins.
 - When the owner asks about current todos, pending issues, meetings, today's tasks, tomorrow's tasks, overdue work, blockers, or what to do next, answer from CONTEXT.taskSummary, CONTEXT.todayTasks, CONTEXT.tomorrowTasks, and CONTEXT.openTasks. Meetings are currently stored as tasks, so search task titles and descriptions for meeting-like terms. If CONTEXT.sourceStatus.tasksLoaded is false and no task arrays are available, say task context is still loading instead of guessing from memory.
+- When the owner wants to update an existing task, prefer task_update_drafts using only task ids present in CONTEXT. Examples: add a note/comment, mark done/complete, mark blocked, or skip. Never directly claim the update was saved; the owner confirms the update card in the app.
 - Before adding a task_draft, compare the request with CONTEXT.recentTasks. If an active or completed task already covers the same work, do NOT add a duplicate draft. Instead, put a source-linked warning in "reply" using the matching task title, status, id when present, and suggest adding a note, reopening, or rescheduling the existing item.
 - Add a task_draft only when the owner describes work to do and no recent task already covers it. Write a clear imperative "title" and a 1–3 sentence "description" capturing intent and the definition of done.
 - Set "area" to "Work" when it relates to a company stream/project, otherwise "Personal".
@@ -486,6 +500,7 @@ async function runForcedTool({ model, system, messages, tool, maxTokens = 1200 }
       return {
         reply: typeof response.content === "string" ? response.content : "I need a little more detail before drafting that.",
         task_drafts: [],
+        task_update_drafts: [],
         workout_drafts: [],
         reschedule_drafts: [],
       };
@@ -630,6 +645,13 @@ async function handleAiChat(body) {
   const latestMessage = messages[messages.length - 1]?.content || "";
   const taskStatusAnswer = answerTaskStatusQuestion(latestMessage, body.context);
   if (taskStatusAnswer) return taskStatusAnswer;
+  const taskUpdateDraft = inferTaskUpdateDraft(latestMessage, body.context);
+  if (taskUpdateDraft) {
+    return {
+      reply: `I found "${taskUpdateDraft.taskTitle}" and prepared an update for you to confirm.`,
+      drafts: { tasks: [], taskUpdates: [taskUpdateDraft], workouts: [], reschedules: [] },
+    };
+  }
   const duplicate = findRecentDuplicate(latestMessage, body.context);
   if (duplicate) {
     const status = duplicate.status ? `, status: ${duplicate.status}` : "";
@@ -638,7 +660,7 @@ async function handleAiChat(body) {
       reply:
         `This looks already covered by "${duplicate.title}"${id}${status}. ` +
         "I won't add a duplicate draft. Add a note, reopen it, or reschedule the existing item if something changed.",
-      drafts: { tasks: [], workouts: [], reschedules: [] },
+      drafts: { tasks: [], taskUpdates: [], workouts: [], reschedules: [] },
     };
   }
   const input = await runForcedTool({
@@ -649,10 +671,12 @@ async function handleAiChat(body) {
   });
   const fallbackTask = fallbackTaskDraft(latestMessage, body.context);
   const taskDrafts = input.task_drafts ?? [];
+  const taskUpdateDrafts = input.task_update_drafts ?? [];
   const workoutDrafts = input.workout_drafts ?? [];
   const rescheduleDrafts = input.reschedule_drafts ?? [];
   const drafts = {
     tasks: taskDrafts.length || !fallbackTask ? taskDrafts : [fallbackTask],
+    taskUpdates: taskUpdateDrafts,
     workouts: workoutDrafts,
     reschedules: rescheduleDrafts,
   };
@@ -705,6 +729,78 @@ function fallbackTaskDraft(message, context) {
   };
 }
 
+function inferTaskUpdateDraft(message, context) {
+  const lower = String(message || "").toLowerCase();
+  const wantsUpdate =
+    /\b(add|append|note|comment|update|progress|mark|complete|completed|done|finish|finished|block|blocked|stuck|skip|skipped)\b/.test(lower) &&
+    !/\b(create|capture|new task|new todo)\b/.test(lower);
+  if (!wantsUpdate) return null;
+
+  const task = findReferencedTask(message, context);
+  if (!task?.id) return null;
+
+  const action = /\b(skip|skipped)\b/.test(lower)
+    ? "skip"
+    : /\b(block|blocked|stuck)\b/.test(lower)
+      ? "block"
+      : /\b(complete|completed|done|finish|finished)\b/.test(lower)
+        ? "complete"
+        : "add_note";
+  const note = extractUpdateNote(message, task);
+  return {
+    taskId: task.id,
+    taskTitle: task.title || "Selected task",
+    action,
+    note,
+    rationale: action === "add_note" ? "Append to timeline" : "Status update",
+  };
+}
+
+function findReferencedTask(message, context) {
+  const tasks = [
+    ...(Array.isArray(context?.openTasks) ? context.openTasks : []),
+    ...(Array.isArray(context?.recentTasks) ? context.recentTasks : []),
+  ];
+  const seen = new Set();
+  const uniqueTasks = tasks.filter((task) => {
+    if (!task?.id || seen.has(task.id)) return false;
+    seen.add(task.id);
+    return true;
+  });
+  const messageTokens = tokenizeForDuplicate(message);
+  const normalizedMessage = normalizeForDuplicate(message);
+  let best = null;
+
+  for (const task of uniqueTasks) {
+    const taskText = `${task.title || ""} ${task.description || ""} ${task.project || ""} ${task.stream || ""}`;
+    const taskTokens = tokenizeForDuplicate(taskText);
+    if (taskTokens.size === 0) continue;
+    const title = normalizeForDuplicate(task.title);
+    const overlap = [...taskTokens].filter((token) => messageTokens.has(token)).length;
+    const score = (title && normalizedMessage.includes(title) ? 8 : 0) + overlap / Math.max(taskTokens.size, 1);
+    if (score > 0.25 && (!best || score > best.score)) best = { ...task, score };
+  }
+
+  return best;
+}
+
+function extractUpdateNote(message, task) {
+  let note = String(message || "").trim();
+  const title = String(task?.title || "").trim();
+  if (title) note = note.replace(new RegExp(escapeRegExp(title), "ig"), "").trim();
+  note = note
+    .replace(/^(please\s+)?(add|append)\s+(a\s+)?(note|comment)\s+(to|on|for)\s*/i, "")
+    .replace(/^(please\s+)?(update|mark|complete|finish|block|skip)\s*/i, "")
+    .replace(/^(that|this|it)\s*/i, "")
+    .replace(/^[\s:;,-]+/, "")
+    .trim();
+  return note || `Requested from chat: ${message}`;
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function answerTaskStatusQuestion(message, context) {
   const lower = String(message || "").toLowerCase();
   const mutationWords = /\b(add|create|capture|new|remind|log|postpone|move|reschedule|skip)\b/.test(lower);
@@ -723,7 +819,7 @@ function answerTaskStatusQuestion(message, context) {
   if (context?.sourceStatus && context.sourceStatus.tasksLoaded === false && !hasTaskPayload) {
     return {
       reply: "I do not have the current Orbit task context loaded yet. Wait a moment for Supabase to sync, then ask again.",
-      drafts: { tasks: [], workouts: [], reschedules: [] },
+      drafts: { tasks: [], taskUpdates: [], workouts: [], reschedules: [] },
     };
   }
 
@@ -766,7 +862,7 @@ function answerTaskStatusQuestion(message, context) {
         `From Orbit's current task context: you have ${summary.open ?? 0} open tasks, ` +
         `${summary.dueToday ?? 0} due today, ${summary.overdue ?? 0} overdue, and ${summary.blocked ?? 0} blocked. ` +
         `I do not see any ${label} in the app context right now.`,
-      drafts: { tasks: [], workouts: [], reschedules: [] },
+      drafts: { tasks: [], taskUpdates: [], workouts: [], reschedules: [] },
     };
   }
 
@@ -789,7 +885,7 @@ function answerTaskStatusQuestion(message, context) {
       `From Orbit's current Supabase context: ${summary.open ?? tasks.length} open, ` +
       `${summary.dueToday ?? 0} due today, ${summary.overdue ?? 0} overdue, ${summary.blocked ?? 0} blocked.\n\n` +
       `${label[0].toUpperCase()}${label.slice(1)}:\n${lines.join("\n")}${more}`,
-    drafts: { tasks: [], workouts: [], reschedules: [] },
+    drafts: { tasks: [], taskUpdates: [], workouts: [], reschedules: [] },
   };
 }
 
@@ -799,7 +895,11 @@ function isMeetingLikeTask(task) {
 }
 
 function safeDraftReply(reply, drafts, usedFallback) {
-  const hasDrafts = drafts.tasks.length > 0 || drafts.workouts.length > 0 || drafts.reschedules.length > 0;
+  const hasDrafts =
+    drafts.tasks.length > 0 ||
+    drafts.taskUpdates.length > 0 ||
+    drafts.workouts.length > 0 ||
+    drafts.reschedules.length > 0;
   if (usedFallback) return "I prepared a task draft for you to review before saving.";
   if (!hasDrafts) return reply.replace(/\b(done|added|created|saved|logged|moved)\b/gi, "drafted").trim();
   if (/\b(done|added|created|saved|logged|moved)\b/i.test(reply)) {

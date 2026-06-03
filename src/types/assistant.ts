@@ -52,8 +52,17 @@ export type RescheduleDraft = {
   changes: string[];
 };
 
+export type TaskUpdateDraft = {
+  taskId: string;
+  taskTitle: string;
+  action: "add_note" | "complete" | "block" | "skip";
+  note?: string | null;
+  rationale?: string | null;
+};
+
 export type AssistantDrafts = {
   tasks: TaskDraft[];
+  taskUpdates: TaskUpdateDraft[];
   workouts: WorkoutDraft[];
   reschedules: RescheduleDraft[];
 };
