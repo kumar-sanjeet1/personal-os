@@ -74,6 +74,9 @@ function useTaskStatusMutation(
     onSettled: (_data, _err, { id }) => {
       qc.invalidateQueries({ queryKey: taskKeys.all });
       qc.invalidateQueries({ queryKey: taskKeys.events(id) });
+      // Status changes feed derived goal/project progress.
+      qc.invalidateQueries({ queryKey: ["goals"] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 }
@@ -114,6 +117,10 @@ export function useCreateTask() {
       if (!user) throw new Error("You must be signed in to create a task.");
       return createTask(user.id, payload);
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: taskKeys.all }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: taskKeys.all });
+      qc.invalidateQueries({ queryKey: ["goals"] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
+    },
   });
 }

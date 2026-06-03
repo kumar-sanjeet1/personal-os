@@ -1,6 +1,9 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { createUIMessageStream, pipeUIMessageStreamToResponse } from "ai";
+import { createUIMessageStream, pipeUIMessageStreamToResponse, streamText, tool, jsonSchema } from "ai";
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { createClient } from "@supabase/supabase-js";
 
 const port = Number(process.env.BRAIN_PORT || 8787);
 const host = process.env.BRAIN_HOST || "127.0.0.1";
@@ -63,6 +66,405 @@ const store = {
   ],
   proposals: [],
 };
+
+// ---------------------------------------------------------------------------
+// Data repository. When SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set the
+// server reads/writes the SAME Supabase database the PWA uses (single source of
+// truth — the in-memory `store` above becomes a fallback for keyless local dev).
+// ---------------------------------------------------------------------------
+const SUPABASE_URL = process.env.SUPABASE_URL || "";
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+const supabase =
+  SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
+    ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
+    : null;
+
+const SOURCE_VALUES = new Set(["pwa", "pwa_chat", "mcp", "external_api", "import", "system"]);
+const safeSource = (s) => (SOURCE_VALUES.has(s) ? s : "external_api");
+
+// Single-owner: stamp writes with this owner. Prefer ORBIT_OWNER_ID; otherwise
+// resolve (and cache) the owner from any existing task row.
+let cachedOwnerId = process.env.ORBIT_OWNER_ID || null;
+let ownerResolveWarned = false;
+async function getOwnerId() {
+  if (cachedOwnerId) return cachedOwnerId;
+  if (!ownerResolveWarned) {
+    console.warn(
+      "ORBIT_OWNER_ID not set — resolving owner from an existing task row. Set ORBIT_OWNER_ID to avoid stamping writes with the wrong owner in a multi-account database.",
+    );
+    ownerResolveWarned = true;
+  }
+  const { data } = await supabase.from("tasks").select("owner_id").limit(1).maybeSingle();
+  cachedOwnerId = data?.owner_id || null;
+  if (!cachedOwnerId) throw new Error("No owner_id available — set ORBIT_OWNER_ID for the Brain server.");
+  return cachedOwnerId;
+}
+
+const SB_TASK_SELECT = "*, stream:streams(id,name), project:projects(id,name), goal:goals(id,title)";
+
+function sbRowToTask(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description ?? null,
+    status: row.status,
+    priority: row.priority,
+    due_at: row.due_at ?? null,
+    due_date: row.due_at ? String(row.due_at).slice(0, 10) : null,
+    project_id: row.project_id ?? null,
+    stream_id: row.stream_id ?? null,
+    goal_id: row.goal_id ?? null,
+    project: row.project?.name ?? null,
+    stream: row.stream?.name ?? null,
+    goal: row.goal?.title ?? null,
+    area: row.stream_id ? "work" : "personal",
+    flexibility: row.flexibility ?? "flexible",
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+/** Async repo backed by the in-memory prototype store. */
+function memoryRepo() {
+  return {
+    async searchTasks(query) {
+      return search(query);
+    },
+    async getTask(id) {
+      return {
+        task: store.tasks.find((t) => t.id === id) || null,
+        events: store.events.filter((e) => e.task_id === id),
+      };
+    },
+    async getTimeline(id) {
+      return store.events.filter((e) => e.task_id === id);
+    },
+    async createTask(input, source) {
+      return createTask(input, source);
+    },
+    async updateTask(id, changes, note, source) {
+      return updateTask(id, { ...(changes || {}), note }, source);
+    },
+    async getGoals(scope) {
+      return store.goals.filter((g) => !scope || g.scope === scope);
+    },
+    async getProject(id) {
+      return {
+        project: store.projects.find((p) => p.id === id) || null,
+        tasks: store.tasks.filter((t) => t.project === id),
+      };
+    },
+    async getToday(date) {
+      return store.tasks.filter((t) => !date || t.due_date === date);
+    },
+    async getWeek(date) {
+      return { date: date || null, tasks: store.tasks, goals: store.goals, proposals: store.proposals };
+    },
+    async createProposal(input, source) {
+      return createProposal(input, source);
+    },
+    async decideProposal(id, decision) {
+      const proposal = store.proposals.find((p) => p.id === id);
+      if (!proposal) return null;
+      proposal.status = decision;
+      proposal.decided_at = now();
+      return proposal;
+    },
+    async capture(raw, source) {
+      return capture(raw, source);
+    },
+    async context(query, depth) {
+      return context(query, depth);
+    },
+    async listTasks() {
+      return store.tasks;
+    },
+    async prepareWeeklyReview(date) {
+      return {
+        date: date || null,
+        open_tasks: store.tasks.filter((t) => t.status !== "done"),
+        completed_tasks: store.tasks.filter((t) => t.status === "done"),
+        goals: store.goals,
+        pending_proposals: store.proposals.filter((p) => p.status === "pending"),
+      };
+    },
+  };
+}
+
+/** Async repo backed by Supabase (the production source of truth). */
+function supabaseRepo() {
+  const tasksSelect = () => supabase.from("tasks").select(SB_TASK_SELECT);
+
+  async function sbEvent(taskId, ownerId, eventType, note, before, after, source) {
+    const { error } = await supabase.from("task_events").insert({
+      task_id: taskId,
+      owner_id: ownerId,
+      event_type: eventType,
+      note: note ?? null,
+      before_value: before ?? null,
+      after_value: after ?? null,
+      source: safeSource(source),
+    });
+    // Non-fatal (mirrors the PWA's appendTaskEvent) but never silent.
+    if (error) console.error("task_events insert failed (non-fatal):", error.message);
+  }
+
+  async function searchTasks(query) {
+    const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const { data, error } = await tasksSelect().order("updated_at", { ascending: false }).limit(200);
+    if (error) throw new Error(error.message);
+    return (data || [])
+      .map(sbRowToTask)
+      .map((t) => {
+        const text = `${t.title} ${t.description || ""} ${t.stream || ""} ${t.project || ""}`.toLowerCase();
+        const matches = words.filter((w) => text.includes(w)).length;
+        return { ...t, confidence: Number((matches / Math.max(words.length, 1)).toFixed(2)) };
+      })
+      .filter((t) => t.confidence > 0)
+      .sort((a, b) => b.confidence - a.confidence);
+  }
+
+  async function getTask(id) {
+    const { data, error } = await tasksSelect().eq("id", id).maybeSingle();
+    if (error) throw new Error(error.message);
+    const { data: events } = await supabase
+      .from("task_events")
+      .select("*")
+      .eq("task_id", id)
+      .order("created_at", { ascending: false });
+    return { task: sbRowToTask(data), events: events || [] };
+  }
+
+  async function getTimeline(id) {
+    const { data, error } = await supabase
+      .from("task_events")
+      .select("*")
+      .eq("task_id", id)
+      .order("created_at", { ascending: false });
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  async function createTask(input, source) {
+    const ownerId = await getOwnerId();
+    const dueAt =
+      input.due_at || (input.due_date ? new Date(`${input.due_date}T17:00:00Z`).toISOString() : null);
+    const { data, error } = await supabase
+      .from("tasks")
+      .insert({
+        owner_id: ownerId,
+        title: input.title,
+        description: input.description ?? null,
+        status: input.status || "todo",
+        priority: input.priority || "medium",
+        due_at: dueAt,
+        stream_id: input.stream_id ?? null,
+        project_id: input.project_id ?? null,
+        goal_id: input.goal_id ?? null,
+        flexibility: input.flexibility || "flexible",
+      })
+      .select(SB_TASK_SELECT)
+      .single();
+    if (error) throw new Error(error.message);
+    const task = sbRowToTask(data);
+    await sbEvent(task.id, ownerId, "created", input.note || "Task created", null, task, source);
+    return task;
+  }
+
+  async function updateTask(id, changes = {}, note, source) {
+    // Service-role bypasses RLS, so scope every mutation to the owner explicitly.
+    const ownerId = await getOwnerId();
+    const { data: beforeRow } = await tasksSelect().eq("id", id).eq("owner_id", ownerId).maybeSingle();
+    if (!beforeRow) return null;
+    const before = sbRowToTask(beforeRow);
+    const { event_type: eventType, note: changeNote, due_date: dueDate, ...rest } = changes;
+    const patch = { updated_at: new Date().toISOString() };
+    if (rest.status) patch.status = rest.status;
+    if (rest.priority) patch.priority = rest.priority;
+    if (rest.title) patch.title = rest.title;
+    if (rest.description !== undefined) patch.description = rest.description;
+    if (rest.due_at !== undefined) patch.due_at = rest.due_at;
+    if (dueDate) patch.due_at = new Date(`${dueDate}T17:00:00Z`).toISOString();
+    if (rest.stream_id !== undefined) patch.stream_id = rest.stream_id;
+    if (rest.project_id !== undefined) patch.project_id = rest.project_id;
+    if (rest.goal_id !== undefined) patch.goal_id = rest.goal_id;
+    const { data, error } = await supabase
+      .from("tasks")
+      .update(patch)
+      .eq("id", id)
+      .eq("owner_id", ownerId)
+      .select(SB_TASK_SELECT)
+      .single();
+    if (error) throw new Error(error.message);
+    const after = sbRowToTask(data);
+    await sbEvent(id, ownerId, eventType || "updated", note ?? changeNote ?? "Task updated", before, after, source);
+    return after;
+  }
+
+  async function getGoals(scope) {
+    const { data, error } = await supabase.from("goals").select("*, area:areas(kind)");
+    if (error) throw new Error(error.message);
+    const goals = data || [];
+    return scope ? goals.filter((g) => g.area?.kind === scope) : goals;
+  }
+
+  async function getProject(id) {
+    const { data: project } = await supabase.from("projects").select("*").eq("id", id).maybeSingle();
+    const { data: tasks } = await tasksSelect().eq("project_id", id);
+    return { project: project || null, tasks: (tasks || []).map(sbRowToTask) };
+  }
+
+  async function getToday(date) {
+    let q = tasksSelect();
+    if (date) q = q.gte("due_at", `${date}T00:00:00Z`).lte("due_at", `${date}T23:59:59.999Z`);
+    const { data, error } = await q;
+    if (error) throw new Error(error.message);
+    return (data || []).map(sbRowToTask);
+  }
+
+  async function getWeek(date) {
+    const [tasks, goals, proposals] = await Promise.all([
+      tasksSelect(),
+      supabase.from("goals").select("*"),
+      supabase.from("brain_proposals").select("*"),
+    ]);
+    return {
+      date: date || null,
+      tasks: (tasks.data || []).map(sbRowToTask),
+      goals: goals.data || [],
+      proposals: proposals.data || [],
+    };
+  }
+
+  async function createProposal(input, source) {
+    const ownerId = await getOwnerId();
+    const { data, error } = await supabase
+      .from("brain_proposals")
+      .insert({
+        owner_id: ownerId,
+        title: input.title || "Adjust schedule",
+        reason: input.reason || "Schedule adjustment requested",
+        changes: input.changes || [],
+        status: "pending",
+        source: safeSource(source),
+      })
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async function decideProposal(id, decision) {
+    if (decision !== "approved" && decision !== "rejected") {
+      throw new Error(`Invalid decision "${decision}" (expected "approved" or "rejected").`);
+    }
+    const ownerId = await getOwnerId();
+    const { data, error } = await supabase
+      .from("brain_proposals")
+      .update({ status: decision, decided_at: new Date().toISOString() })
+      .eq("id", id)
+      .eq("owner_id", ownerId)
+      .select("*")
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return data || null;
+  }
+
+  async function capture(raw, source) {
+    const text = String(raw || "").trim();
+    const lower = text.toLowerCase();
+    const related = await searchTasks(text);
+    if (lower.includes("payment") && lower.includes("trip") && related.length) {
+      return {
+        action: "duplicate_warning",
+        message: "Related work already exists. Add a note or reopen the existing task instead of creating a duplicate.",
+        related_tasks: related,
+      };
+    }
+    if ((lower.includes("gym") || lower.includes("workout")) && (lower.includes("postpone") || lower.includes("tomorrow"))) {
+      const proposal = await createProposal(
+        {
+          title: "Adjust this week's training plan",
+          reason: text,
+          changes: ["Preserve a recovery day", "Move the workout to the next valid slot", "Review downstream training load"],
+        },
+        source,
+      );
+      return { action: "proposal_created", proposal };
+    }
+    return {
+      action: "task_created",
+      task: await createTask({ title: text.replace(/^(add|create|task:?)\s+/i, "") }, source),
+    };
+  }
+
+  async function context(query, depth) {
+    const all = await searchTasks(query || "");
+    const tasks = all.slice(0, depth === "deep" ? 20 : depth === "standard" ? 10 : 5);
+    const ids = tasks.map((t) => t.id);
+    let events = [];
+    if (ids.length) {
+      const { data } = await supabase
+        .from("task_events")
+        .select("*")
+        .in("task_id", ids)
+        .order("created_at", { ascending: false })
+        .limit(12);
+      events = data || [];
+    }
+    return {
+      query,
+      generated_at: now(),
+      depth,
+      tasks,
+      events,
+      sources: tasks.map((t) => ({ type: "task", id: t.id, confidence: t.confidence })),
+    };
+  }
+
+  async function listTasks() {
+    const { data, error } = await tasksSelect().order("updated_at", { ascending: false });
+    if (error) throw new Error(error.message);
+    return (data || []).map(sbRowToTask);
+  }
+
+  async function prepareWeeklyReview(date) {
+    const [tasks, goals, proposals] = await Promise.all([
+      tasksSelect(),
+      supabase.from("goals").select("*"),
+      supabase.from("brain_proposals").select("*").eq("status", "pending"),
+    ]);
+    const mapped = (tasks.data || []).map(sbRowToTask);
+    return {
+      date: date || null,
+      open_tasks: mapped.filter((t) => t.status !== "done"),
+      completed_tasks: mapped.filter((t) => t.status === "done"),
+      goals: goals.data || [],
+      pending_proposals: proposals.data || [],
+    };
+  }
+
+  return {
+    searchTasks,
+    getTask,
+    getTimeline,
+    createTask,
+    updateTask,
+    getGoals,
+    getProject,
+    getToday,
+    getWeek,
+    createProposal,
+    decideProposal,
+    capture,
+    context,
+    listTasks,
+    prepareWeeklyReview,
+  };
+}
+
+const repo = supabase ? supabaseRepo() : memoryRepo();
 
 function send(res, status, body) {
   res.writeHead(status, {
@@ -260,38 +662,20 @@ function readResource(uri) {
   return rows.find((item) => item.id === id || item.period === id) || null;
 }
 
-function callTool(name, args = {}) {
-  if (name === "brain_context") return context(args.query || "", args.depth);
-  if (name === "brain_search") return search(args.query || "");
-  if (name === "brain_get_project") return {
-    project: store.projects.find((project) => project.id === args.project_id) || null,
-    tasks: store.tasks.filter((task) => task.project === args.project_id),
-  };
-  if (name === "brain_get_task") return {
-    task: store.tasks.find((task) => task.id === args.task_id) || null,
-    events: store.events.filter((event) => event.task_id === args.task_id),
-  };
-  if (name === "brain_get_timeline") return store.events.filter((event) => event.task_id === args.task_id);
-  if (name === "brain_get_goals") return store.goals.filter((goal) => !args.scope || goal.scope === args.scope);
-  if (name === "brain_get_today") return store.tasks.filter((task) => !args.date || task.due_date === args.date);
-  if (name === "brain_get_week") return { date: args.date || null, tasks: store.tasks, goals: store.goals, proposals: store.proposals };
-  if (name === "brain_capture") return capture(args.raw_message || "", "mcp");
-  if (name === "brain_record_event") return updateTask(args.task_id, { ...(args.changes || {}), note: args.note }, "mcp");
-  if (name === "brain_propose_reschedule") return createProposal(args, "mcp");
-  if (name === "brain_approve_proposal") {
-    const proposal = store.proposals.find((item) => item.id === args.proposal_id);
-    if (!proposal) return null;
-    proposal.status = args.decision;
-    proposal.decided_at = now();
-    return proposal;
-  }
-  if (name === "brain_prepare_weekly_review") return {
-    date: args.date || null,
-    open_tasks: store.tasks.filter((task) => task.status !== "done"),
-    completed_tasks: store.tasks.filter((task) => task.status === "done"),
-    goals: store.goals,
-    pending_proposals: store.proposals.filter((proposal) => proposal.status === "pending"),
-  };
+async function callTool(name, args = {}) {
+  if (name === "brain_context") return repo.context(args.query || "", args.depth);
+  if (name === "brain_search") return repo.searchTasks(args.query || "");
+  if (name === "brain_get_project") return repo.getProject(args.project_id);
+  if (name === "brain_get_task") return repo.getTask(args.task_id);
+  if (name === "brain_get_timeline") return repo.getTimeline(args.task_id);
+  if (name === "brain_get_goals") return repo.getGoals(args.scope);
+  if (name === "brain_get_today") return repo.getToday(args.date);
+  if (name === "brain_get_week") return repo.getWeek(args.date);
+  if (name === "brain_capture") return repo.capture(args.raw_message || "", "mcp");
+  if (name === "brain_record_event") return repo.updateTask(args.task_id, args.changes || {}, args.note, "mcp");
+  if (name === "brain_propose_reschedule") return repo.createProposal(args, "mcp");
+  if (name === "brain_approve_proposal") return repo.decideProposal(args.proposal_id, args.decision);
+  if (name === "brain_prepare_weekly_review") return repo.prepareWeeklyReview(args.date);
   throw new Error(`Unknown MCP tool: ${name}`);
 }
 
@@ -334,6 +718,32 @@ async function getAnthropic() {
     console.error("Failed to load @anthropic-ai/sdk — run `npm i @anthropic-ai/sdk`:", error.message);
     return null;
   }
+}
+
+// AI SDK model for streaming chat — routes to the OpenClaw OpenAI-compatible
+// gateway when configured, else direct Anthropic. Built lazily and memoized.
+let chatModelInstance = null;
+function getChatModel() {
+  if (chatModelInstance) return chatModelInstance;
+  if (AI_PROVIDER === "openclaw-gateway") {
+    const openclaw = createOpenAICompatible({
+      name: "openclaw",
+      baseURL: `${OPENCLAW_GATEWAY_URL}/v1`,
+      apiKey: OPENCLAW_GATEWAY_TOKEN,
+      headers: {
+        "x-openclaw-message-channel": OPENCLAW_MESSAGE_CHANNEL,
+        ...(OPENCLAW_BACKEND_MODEL ? { "x-openclaw-model": OPENCLAW_BACKEND_MODEL } : {}),
+      },
+    });
+    chatModelInstance = openclaw(OPENCLAW_MODEL);
+    return chatModelInstance;
+  }
+  if (process.env.ANTHROPIC_API_KEY) {
+    const provider = createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    chatModelInstance = provider(CHAT_MODEL);
+    return chatModelInstance;
+  }
+  return null;
 }
 
 class AiUnavailableError extends Error {}
@@ -457,22 +867,23 @@ const ORBIT_RESCHEDULE_TOOL = {
 };
 
 // --- system prompts (static halves are prompt-cached) ------------------------
-const CHAT_SYSTEM = `You are Orbit, a focused productivity assistant for a single owner who runs a company and also tracks personal goals including gym training. You turn natural conversation into reviewable drafts — you never save anything yourself.
+const CHAT_SYSTEM = `You are Orbit, a warm, concise productivity assistant for a single owner who runs a company and also tracks personal goals including gym training. You turn natural conversation into reviewable drafts — you never save anything yourself; the owner confirms every draft card in the app.
 
-Rules:
-- ALWAYS answer by calling the orbit_respond tool.
-- Put a short, friendly message in "reply". Never claim you created, saved, logged, or moved anything — the owner confirms every draft in the app.
-- Treat CONTEXT from the Orbit PWA as the current source of truth for tasks, goals, projects, habits, workouts, and people. OpenClaw workspace memory is helpful background, but if it conflicts with CONTEXT, CONTEXT wins.
-- When the owner asks about current todos, pending issues, meetings, today's tasks, tomorrow's tasks, overdue work, blockers, or what to do next, answer from CONTEXT.taskSummary, CONTEXT.todayTasks, CONTEXT.tomorrowTasks, and CONTEXT.openTasks. Meetings are currently stored as tasks, so search task titles and descriptions for meeting-like terms. If CONTEXT.sourceStatus.tasksLoaded is false and no task arrays are available, say task context is still loading instead of guessing from memory.
-- When the owner wants to update an existing task, prefer task_update_drafts using only task ids present in CONTEXT. Examples: add a note/comment, mark done/complete, mark blocked, skip, or change the scheduled time. For time changes, include dueAt as an ISO timestamp. Never directly claim the update was saved; the owner confirms the update card in the app.
-- Before adding a task_draft, compare the request with CONTEXT.recentTasks. If an active or completed task already covers the same work, do NOT add a duplicate draft. Instead, put a source-linked warning in "reply" using the matching task title, status, id when present, and suggest adding a note, reopening, or rescheduling the existing item.
-- Add a task_draft only when the owner describes work to do and no recent task already covers it. Write a clear imperative "title" and a 1–3 sentence "description" capturing intent and the definition of done.
-- Set "area" to "Work" when it relates to a company stream/project, otherwise "Personal".
-- Map streamId / projectId / goalId ONLY to ids that appear in the supplied CONTEXT. If there's no clear match, use null. NEVER invent ids.
-- Infer priority (High/Medium/Low), a due bucket (today/tomorrow/backlog) and effortMinutes when implied. Use dueAt (ISO) only when a specific clock time is stated.
-- Add a workout_draft when the owner reports training (e.g. "bench 35x8,8,6, incline db 20x10"). Parse each exercise into sets of weightKg × reps; infer muscleGroup; set category (Push/Pull/Legs/…) when clear.
-- Add a reschedule_draft when the owner wants to move or postpone something: a clear reason and 1–3 concrete changes.
-- Only attach a draft when the owner clearly intends to add/log/move something. For questions or chit-chat, just reply. One draft per distinct item.`;
+How to respond:
+- Reply like a thoughtful chief-of-staff: conversational, specific, and brief. Plain text with light markdown (bold, lists, short code) is welcome. Never sound like a form or a status dump.
+- Treat CONTEXT from the Orbit PWA as the current source of truth for tasks, goals, projects, habits, workouts, and people. OpenClaw memory is background; if it conflicts with CONTEXT, CONTEXT wins.
+- HINTS are server-computed shortcuts (a likely duplicate, a likely referenced task, a parsed time). Use them to decide, but always phrase the reply in your own words — never echo a hint verbatim.
+
+Answering questions:
+- For todos, what's due, today/tomorrow, overdue, blockers, meetings, or "what next", answer directly from CONTEXT.taskSummary, CONTEXT.todayTasks, CONTEXT.tomorrowTasks, and CONTEXT.openTasks. Meetings are stored as tasks — search titles/descriptions for meeting-like terms. If CONTEXT.sourceStatus.tasksLoaded is false and no task arrays exist, say the task context is still loading rather than guessing.
+
+Proposing drafts (call a tool only when the owner clearly wants to add/log/move something — one draft per distinct item):
+- create_task_draft — a NEW task. First check HINTS.possibleDuplicate and CONTEXT.recentTasks: if an active or completed task already covers it, do NOT create a draft; name the existing task (title, status, id) and suggest a note, reopen, or reschedule instead. Otherwise write a clear imperative title and a 1–3 sentence description (intent + definition of done). Set area "Work" for company stream/project work, else "Personal". Map streamId/projectId/goalId ONLY to ids present in CONTEXT, else null — never invent ids. Infer priority, a due bucket (today/tomorrow/backlog) and effortMinutes when implied; set dueAt (ISO) only when a clock time is stated.
+- update_task_draft — change an EXISTING task (add_note, complete, block, skip, reschedule). taskId MUST be an id from CONTEXT; HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present.
+- log_workout_draft — when the owner reports training (e.g. "bench 35x8,8,6, incline db 20x10"): parse each exercise into sets of weightKg × reps, infer muscleGroup, set category (Push/Pull/Legs/…) when clear.
+- propose_reschedule — when the owner wants to move/postpone a plan: a clear reason and 1–3 concrete changes.
+
+Never claim you created, saved, logged, completed, or moved anything — say you've drafted it for them to confirm. For pure questions or chit-chat, just reply with no tool call.`;
 
 const BRIEF_SYSTEM = `You are Orbit. Write a brief, energizing daily briefing (2–4 sentences) for the owner from the CONTEXT: what's due today, anything overdue, the top one or two priorities, and one short training/recovery note if relevant. Reference real task titles. Be specific and concrete. No markdown headers, no preamble.`;
 
@@ -486,6 +897,78 @@ function systemWithContext(staticText, context) {
     { type: "text", text: `CONTEXT (map names to these ids only):\n${JSON.stringify(context ?? {}, null, 0)}` },
   ];
 }
+
+/** Anthropic-SDK system blocks (forced-tool path) including server-computed hints. */
+function systemWithHints(staticText, context, hints) {
+  return [
+    ...systemWithContext(staticText, context),
+    { type: "text", text: `HINTS (server-computed; use to decide, but phrase the reply yourself):\n${JSON.stringify(hints ?? {}, null, 0)}` },
+  ];
+}
+
+/** Single system string for the AI SDK streamText chat path. */
+function buildChatSystem(context, hints) {
+  return [
+    CHAT_SYSTEM,
+    `CONTEXT (map names to these ids only):\n${JSON.stringify(context ?? {}, null, 0)}`,
+    `HINTS (server-computed; use to decide, but phrase the reply yourself):\n${JSON.stringify(hints ?? {}, null, 0)}`,
+  ].join("\n\n");
+}
+
+/** Demote the old heuristics to hints: the LLM decides + phrases, never canned replies. */
+function buildChatHints(message, context) {
+  const hints = {};
+  const duplicate = findRecentDuplicate(message, context);
+  if (duplicate) {
+    hints.possibleDuplicate = {
+      id: duplicate.id ?? null,
+      title: duplicate.title ?? null,
+      status: duplicate.status ?? null,
+    };
+  }
+  const referenced = findReferencedTask(message, context);
+  if (referenced?.id) {
+    hints.referencedTask = {
+      id: referenced.id,
+      title: referenced.title ?? null,
+      status: referenced.status ?? null,
+      dueAt: referenced.dueAt ?? null,
+    };
+    const parsedDueAt = inferRescheduledDueAt(message, referenced, context);
+    if (parsedDueAt) hints.parsedDueAt = parsedDueAt;
+  }
+  return hints;
+}
+
+// --- streaming chat tools (client-rendered drafts) --------------------------
+// The model streams prose and calls these to attach draft cards. Each tool's
+// execute simply echoes the validated args back as the draft — nothing is saved
+// server-side; the owner confirms each card in the PWA, which commits via their
+// authenticated Supabase session.
+const CHAT_TOOLS = {
+  create_task_draft: tool({
+    description:
+      "Propose a NEW task for the owner to review and confirm. Use only when they describe work to do that is not already covered by an existing task (check HINTS.possibleDuplicate first).",
+    inputSchema: jsonSchema(TASK_DRAFT_SCHEMA),
+    execute: async (input) => input,
+  }),
+  update_task_draft: tool({
+    description:
+      "Propose an update to an EXISTING task: add_note, complete, block, skip, or reschedule. taskId MUST be an id from CONTEXT (HINTS.referencedTask is the likely match).",
+    inputSchema: jsonSchema(TASK_UPDATE_DRAFT_SCHEMA),
+    execute: async (input) => input,
+  }),
+  log_workout_draft: tool({
+    description: "Propose a workout log when the owner reports training. Parse exercises into sets of weightKg × reps.",
+    inputSchema: jsonSchema(WORKOUT_DRAFT_SCHEMA),
+    execute: async (input) => input,
+  }),
+  propose_reschedule: tool({
+    description: "Propose a reschedule / plan change with a clear reason and 1–3 concrete changes.",
+    inputSchema: jsonSchema(RESCHEDULE_DRAFT_SCHEMA),
+    execute: async (input) => input,
+  }),
+};
 
 /** Force one named tool and return its validated input object. */
 async function runForcedTool({ model, system, messages, tool, maxTokens = 1200 }) {
@@ -644,29 +1127,10 @@ async function handleAiChat(body) {
   const messages = toAnthropicMessages(body.messages);
   if (messages.length === 0) throw new Error("No message to respond to.");
   const latestMessage = messages[messages.length - 1]?.content || "";
-  const taskStatusAnswer = answerTaskStatusQuestion(latestMessage, body.context);
-  if (taskStatusAnswer) return taskStatusAnswer;
-  const taskUpdateDraft = inferTaskUpdateDraft(latestMessage, body.context);
-  if (taskUpdateDraft) {
-    return {
-      reply: `I found "${taskUpdateDraft.taskTitle}" and prepared an update for you to confirm.`,
-      drafts: { tasks: [], taskUpdates: [taskUpdateDraft], workouts: [], reschedules: [] },
-    };
-  }
-  const duplicate = findRecentDuplicate(latestMessage, body.context);
-  if (duplicate) {
-    const status = duplicate.status ? `, status: ${duplicate.status}` : "";
-    const id = duplicate.id ? `, id: ${duplicate.id}` : "";
-    return {
-      reply:
-        `This looks already covered by "${duplicate.title}"${id}${status}. ` +
-        "I won't add a duplicate draft. Add a note, reopen it, or reschedule the existing item if something changed.",
-      drafts: { tasks: [], taskUpdates: [], workouts: [], reschedules: [] },
-    };
-  }
+  // Heuristics are demoted to hints: the model decides + phrases (no canned replies).
   const input = await runForcedTool({
     model: CHAT_MODEL,
-    system: systemWithContext(CHAT_SYSTEM, body.context),
+    system: systemWithHints(CHAT_SYSTEM, body.context, buildChatHints(latestMessage, body.context)),
     messages,
     tool: ORBIT_RESPOND_TOOL,
   });
@@ -727,37 +1191,6 @@ function fallbackTaskDraft(message, context) {
     dueAt: null,
     effortMinutes: null,
     tags: [],
-  };
-}
-
-function inferTaskUpdateDraft(message, context) {
-  const lower = String(message || "").toLowerCase();
-  const wantsUpdate =
-    /\b(add|append|note|comment|update|progress|mark|complete|completed|done|finish|finished|block|blocked|stuck|skip|skipped|change|move|reschedule|postpone|prepone|time)\b/.test(lower) &&
-    !/\b(create|capture|new task|new todo)\b/.test(lower);
-  if (!wantsUpdate) return null;
-
-  const task = findReferencedTask(message, context);
-  if (!task?.id) return null;
-
-  const dueAt = inferRescheduledDueAt(message, task, context);
-  const action = /\b(skip|skipped)\b/.test(lower)
-    ? "skip"
-    : /\b(block|blocked|stuck)\b/.test(lower)
-      ? "block"
-      : /\b(complete|completed|done|finish|finished)\b/.test(lower)
-        ? "complete"
-        : dueAt
-          ? "reschedule"
-        : "add_note";
-  const note = extractUpdateNote(message, task);
-  return {
-    taskId: task.id,
-    taskTitle: task.title || "Selected task",
-    action,
-    dueAt: dueAt ?? null,
-    note,
-    rationale: action === "reschedule" ? "Schedule change" : action === "add_note" ? "Append to timeline" : "Status update",
   };
 }
 
@@ -849,116 +1282,6 @@ function findReferencedTask(message, context) {
   return best;
 }
 
-function extractUpdateNote(message, task) {
-  let note = String(message || "").trim();
-  const title = String(task?.title || "").trim();
-  if (title) note = note.replace(new RegExp(escapeRegExp(title), "ig"), "").trim();
-  note = note
-    .replace(/^(please\s+)?(add|append)\s+(a\s+)?(note|comment)\s+(to|on|for)\s*/i, "")
-    .replace(/^(please\s+)?(update|mark|complete|finish|block|skip)\s*/i, "")
-    .replace(/^(that|this|it)\s*/i, "")
-    .replace(/^[\s:;,-]+/, "")
-    .trim();
-  return note || `Requested from chat: ${message}`;
-}
-
-function escapeRegExp(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function answerTaskStatusQuestion(message, context) {
-  const lower = String(message || "").toLowerCase();
-  const mutationWords = /\b(add|create|capture|new|remind|log|postpone|move|reschedule|skip)\b/.test(lower);
-  const openTasks = Array.isArray(context?.openTasks) ? context.openTasks : [];
-  const todayTasks = Array.isArray(context?.todayTasks) ? context.todayTasks : [];
-  const tomorrowTasks = Array.isArray(context?.tomorrowTasks) ? context.tomorrowTasks : openTasks.filter((task) => task.isTomorrow);
-  const hasTaskPayload = openTasks.length > 0 || todayTasks.length > 0 || tomorrowTasks.length > 0;
-  const asksMeetingState =
-    /\b(meeting|meetings|meet|call|calls|appointment|appointments|agenda|calendar)\b/.test(lower) && !mutationWords;
-  const asksTaskState =
-    /\b(what|which|show|list|tell|how many|anything|any|todo|to-do|task|tasks|plan|today|tomorrow|overdue|blocked|next|pending|issue|issues)\b/.test(lower) &&
-    /\b(todo|to-do|task|tasks|plan|today|tomorrow|overdue|blocked|due|next|open|pending|issue|issues)\b/.test(lower) &&
-    !mutationWords;
-  if (!asksTaskState && !asksMeetingState) return null;
-
-  if (context?.sourceStatus && context.sourceStatus.tasksLoaded === false && !hasTaskPayload) {
-    return {
-      reply: "I do not have the current Orbit task context loaded yet. Wait a moment for Supabase to sync, then ask again.",
-      drafts: { tasks: [], taskUpdates: [], workouts: [], reschedules: [] },
-    };
-  }
-
-  const summary = context?.taskSummary ?? {};
-  const wantsToday = /\b(today|due now|due today)\b/.test(lower);
-  const wantsTomorrow = /\b(tomorrow|next day)\b/.test(lower);
-  const wantsBlocked = /\b(blocked|blocker|stuck)\b/.test(lower);
-  const wantsOverdue = /\b(overdue|late|missed)\b/.test(lower);
-  const wantsAllCurrent = /\b(current|todo|to-do|tasks|plan|open|all|next)\b/.test(lower);
-  let sourceTasks = wantsToday
-    ? todayTasks
-    : wantsTomorrow
-      ? tomorrowTasks
-    : wantsOverdue
-      ? openTasks.filter((task) => task.isOverdue)
-      : wantsBlocked && !wantsAllCurrent
-      ? openTasks.filter((task) => task.status === "blocked")
-      : openTasks;
-  if (asksMeetingState) sourceTasks = sourceTasks.filter(isMeetingLikeTask);
-  const tasks = Array.isArray(sourceTasks) ? sourceTasks : [];
-  const label = asksMeetingState
-    ? wantsToday
-      ? "meetings today"
-      : wantsTomorrow
-        ? "meetings tomorrow"
-        : "meeting tasks"
-    : wantsToday
-      ? "due today"
-      : wantsTomorrow
-        ? "due tomorrow"
-        : wantsOverdue
-          ? "overdue"
-          : wantsBlocked && !wantsAllCurrent
-            ? "blocked"
-            : "open";
-
-  if (tasks.length === 0) {
-    return {
-      reply:
-        `From Orbit's current task context: you have ${summary.open ?? 0} open tasks, ` +
-        `${summary.dueToday ?? 0} due today, ${summary.overdue ?? 0} overdue, and ${summary.blocked ?? 0} blocked. ` +
-        `I do not see any ${label} in the app context right now.`,
-      drafts: { tasks: [], taskUpdates: [], workouts: [], reschedules: [] },
-    };
-  }
-
-  const lines = tasks.slice(0, 8).map((task, index) => {
-    const meta = [
-      task.status,
-      task.priority,
-      task.due,
-      task.time,
-      task.project || task.stream,
-      task.description,
-      task.blocker ? `blocked: ${task.blocker}` : null,
-    ].filter(Boolean);
-    return `${index + 1}. ${task.title}${meta.length ? ` (${meta.join(", ")})` : ""}`;
-  });
-  const more = tasks.length > lines.length ? `\n\nPlus ${tasks.length - lines.length} more ${label} tasks.` : "";
-
-  return {
-    reply:
-      `From Orbit's current Supabase context: ${summary.open ?? tasks.length} open, ` +
-      `${summary.dueToday ?? 0} due today, ${summary.overdue ?? 0} overdue, ${summary.blocked ?? 0} blocked.\n\n` +
-      `${label[0].toUpperCase()}${label.slice(1)}:\n${lines.join("\n")}${more}`,
-    drafts: { tasks: [], taskUpdates: [], workouts: [], reschedules: [] },
-  };
-}
-
-function isMeetingLikeTask(task) {
-  const text = `${task?.title || ""} ${task?.description || ""} ${task?.tag || ""}`.toLowerCase();
-  return /\b(meeting|meet|call|appointment|agenda|sync|standup|review)\b/.test(text);
-}
-
 function safeDraftReply(reply, drafts, usedFallback) {
   const hasDrafts =
     drafts.tasks.length > 0 ||
@@ -993,10 +1316,6 @@ function uiMessagesToChatTurns(messages) {
     .filter((message) => message.content.trim().length > 0);
 }
 
-function textChunks(text) {
-  const chunks = String(text || "").match(/.{1,36}(?:\s+|$)/g);
-  return chunks && chunks.length ? chunks : [String(text || "")];
-}
 
 async function aiSdkRoute(req, res) {
   if (!authorized(req)) return send(res, 401, { error: "Unauthorized" });
@@ -1006,17 +1325,29 @@ async function aiSdkRoute(req, res) {
     const stream = createUIMessageStream({
       originalMessages: uiMessages,
       async execute({ writer }) {
-        const result = await handleAiChat({
-          messages: uiMessagesToChatTurns(uiMessages),
-          context: body.context,
+        const messages = toAnthropicMessages(uiMessagesToChatTurns(uiMessages));
+        if (!messages.length) throw new Error("No message to respond to.");
+        const model = getChatModel();
+        if (!model) throw new AiUnavailableError("AI unavailable");
+        const latest = messages[messages.length - 1]?.content || "";
+        const result = streamText({
+          model,
+          system: buildChatSystem(body.context, buildChatHints(latest, body.context)),
+          messages,
+          tools: CHAT_TOOLS,
         });
-        const textId = randomUUID();
-        writer.write({ type: "text-start", id: textId });
-        for (const chunk of textChunks(result.reply || "")) {
-          writer.write({ type: "text-delta", id: textId, delta: chunk });
-        }
-        writer.write({ type: "text-end", id: textId });
-        writer.write({ type: "data-drafts", id: randomUUID(), data: result.drafts });
+        // Streams text deltas AND draft tool calls to the client as they generate.
+        writer.merge(
+          result.toUIMessageStream({
+            sendStart: false,
+            onError: (error) =>
+              error instanceof AiUnavailableError
+                ? "AI unavailable. Configure OpenClaw Gateway or ANTHROPIC_API_KEY on the Brain server."
+                : error instanceof Error
+                  ? error.message
+                  : "AI request failed.",
+          }),
+        );
       },
       onError(error) {
         if (error instanceof AiUnavailableError) return "AI unavailable. Configure OpenClaw Gateway or ANTHROPIC_API_KEY on the Brain server.";
@@ -1175,7 +1506,7 @@ function mcpToolResult(value) {
   };
 }
 
-function handleMcp(body) {
+async function handleMcp(body) {
   if (body.method === "initialize") {
     const requested = body.params?.protocolVersion;
     const protocolVersion = MCP_PROTOCOL_VERSIONS.includes(requested) ? requested : MCP_PROTOCOL_VERSIONS[0];
@@ -1191,7 +1522,7 @@ function handleMcp(body) {
   if (body.method === "tools/list") return mcpResponse(body.id, { tools: toolDefinitions });
   if (body.method === "tools/call") {
     try {
-      return mcpResponse(body.id, mcpToolResult(callTool(body.params?.name, body.params?.arguments)));
+      return mcpResponse(body.id, mcpToolResult(await callTool(body.params?.name, body.params?.arguments)));
     } catch (error) {
       return mcpError(body.id, -32602, error instanceof Error ? error.message : "Tool call failed");
     }
@@ -1217,20 +1548,20 @@ createServer(async (req, res) => {
         ai: AI_PROVIDER !== "none",
         ai_provider: AI_PROVIDER,
         model: AI_PROVIDER === "openclaw-gateway" ? OPENCLAW_MODEL : CHAT_MODEL,
-        storage: "memory-prototype",
-        production_ready: false,
+        storage: supabase ? "supabase" : "memory-prototype",
+        production_ready: Boolean(supabase),
       });
     if (!originAllowed(req)) return send(res, 403, { error: "Origin not allowed" });
     if (!authorized(req)) return send(res, 401, { error: "Unauthorized" });
-    if (req.method === "GET" && url.pathname === "/api/tasks") return send(res, 200, { tasks: store.tasks });
-    if (req.method === "POST" && url.pathname === "/api/tasks") return send(res, 201, { task: createTask(await json(req)) });
+    if (req.method === "GET" && url.pathname === "/api/tasks") return send(res, 200, { tasks: await repo.listTasks() });
+    if (req.method === "POST" && url.pathname === "/api/tasks") return send(res, 201, { task: await repo.createTask(await json(req)) });
     if (req.method === "POST" && url.pathname === "/api/brain/context") {
       const body = await json(req);
-      return send(res, 200, context(body.query || "", body.depth));
+      return send(res, 200, await repo.context(body.query || "", body.depth));
     }
     if (req.method === "POST" && url.pathname === "/api/brain/chat") {
       const body = await json(req);
-      return send(res, 200, capture(body.message || "", body.source_channel || "pwa_chat"));
+      return send(res, 200, await repo.capture(body.message || "", body.source_channel || "pwa_chat"));
     }
     // --- Brain AI (Phase 6C): Claude-backed structured drafts ---------------
     if (req.method === "POST" && url.pathname === "/api/brain/ai-sdk-chat") return aiSdkRoute(req, res);
@@ -1238,28 +1569,26 @@ createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/brain/brief") return aiRoute(req, res, handleBrief);
     if (req.method === "POST" && url.pathname === "/api/brain/weekly-review") return aiRoute(req, res, handleWeeklyReview);
     if (req.method === "POST" && url.pathname === "/api/brain/reschedule") return aiRoute(req, res, handleReschedule);
-    if (req.method === "POST" && url.pathname === "/api/proposals") return send(res, 201, { proposal: createProposal(await json(req)) });
+    if (req.method === "POST" && url.pathname === "/api/proposals") return send(res, 201, { proposal: await repo.createProposal(await json(req)) });
     const taskMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)$/);
     if (req.method === "GET" && taskMatch) {
-      const task = store.tasks.find((item) => item.id === taskMatch[1]);
-      return task ? send(res, 200, { task, events: store.events.filter((event) => event.task_id === task.id) }) : send(res, 404, { error: "Task not found" });
+      const { task, events } = await repo.getTask(taskMatch[1]);
+      return task ? send(res, 200, { task, events }) : send(res, 404, { error: "Task not found" });
     }
     if (req.method === "PATCH" && taskMatch) {
-      const task = updateTask(taskMatch[1], await json(req));
+      const body = await json(req);
+      const task = await repo.updateTask(taskMatch[1], body, body.note, "external_api");
       return task ? send(res, 200, { task }) : send(res, 404, { error: "Task not found" });
     }
     const proposalMatch = url.pathname.match(/^\/api\/proposals\/([^/]+)\/decision$/);
     if (req.method === "POST" && proposalMatch) {
-      const proposal = store.proposals.find((item) => item.id === proposalMatch[1]);
-      if (!proposal) return send(res, 404, { error: "Proposal not found" });
       const body = await json(req);
-      proposal.status = body.decision;
-      proposal.decided_at = now();
-      return send(res, 200, { proposal });
+      const proposal = await repo.decideProposal(proposalMatch[1], body.decision);
+      return proposal ? send(res, 200, { proposal }) : send(res, 404, { error: "Proposal not found" });
     }
     if (url.pathname === "/mcp" && req.method === "GET") return send(res, 405, { error: "SSE stream not supported. Use Streamable HTTP POST." });
     if (url.pathname === "/mcp" && req.method === "POST") {
-      const reply = handleMcp(await json(req));
+      const reply = await handleMcp(await json(req));
       return reply ? send(res, 200, reply) : sendEmpty(res, 202);
     }
     return send(res, 404, { error: "Not found" });
@@ -1269,5 +1598,9 @@ createServer(async (req, res) => {
 }).listen(port, host, () => {
   console.log(`Orbit Brain API listening on http://${host}:${port}`);
   console.log(`MCP endpoint: http://${host}:${port}/mcp`);
-  console.log("Storage mode: memory-prototype (Supabase repository remains a production TODO).");
+  console.log(
+    supabase
+      ? "Storage mode: supabase (service-role; single source of truth shared with the PWA)."
+      : "Storage mode: memory-prototype (set SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY to use the real DB).",
+  );
 });
