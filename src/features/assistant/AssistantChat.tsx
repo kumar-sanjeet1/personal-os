@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import { Send, Sparkles, WifiOff } from "lucide-react";
@@ -64,6 +64,8 @@ export function AssistantChat() {
   const open = useUiStore((s) => s.assistantOpen);
   const close = useUiStore((s) => s.closeAssistant);
   const context = useBrainContext();
+  const contextRef = useRef(context);
+  contextRef.current = context;
   const initialMessages = useMemo(readStoredChatMessages, []);
 
   const [input, setInput] = useState("");
@@ -76,13 +78,13 @@ export function AssistantChat() {
           return {
             headers: brainAuthHeaders(),
             body: {
-              context,
+              context: contextRef.current,
               messages: messages.filter((message) => message.id !== INTRO.id),
             },
           };
         },
       }),
-    [context],
+    [],
   );
 
   const { messages, sendMessage, status, error, clearError, setMessages } = useChat<OrbitChatMessage>({
