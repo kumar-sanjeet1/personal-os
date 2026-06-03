@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import { Send, Sparkles, WifiOff } from "lucide-react";
@@ -8,6 +8,7 @@ import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import type { AssistantDrafts, OrbitChatMessage } from "@/types/assistant";
@@ -31,10 +32,39 @@ const INTRO: OrbitChatMessage = {
   ],
 };
 
+const CHAT_STORAGE_KEY = "orbit.brain.chat.v1";
+
+function readStoredChatMessages(): OrbitChatMessage[] {
+  if (typeof window === "undefined") return [INTRO];
+  try {
+    const raw = window.localStorage.getItem(CHAT_STORAGE_KEY);
+    if (!raw) return [INTRO];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [INTRO];
+    const stored = parsed.filter((message): message is OrbitChatMessage => {
+      if (!message || typeof message !== "object") return false;
+      const candidate = message as Partial<OrbitChatMessage>;
+      return typeof candidate.id === "string" && (candidate.role === "user" || candidate.role === "assistant") && Array.isArray(candidate.parts);
+    });
+    return [INTRO, ...stored.filter((message) => message.id !== INTRO.id)];
+  } catch {
+    return [INTRO];
+  }
+}
+
+function persistChatMessages(messages: OrbitChatMessage[]) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(
+    CHAT_STORAGE_KEY,
+    JSON.stringify(messages.filter((message) => message.id !== INTRO.id).slice(-80)),
+  );
+}
+
 export function AssistantChat() {
   const open = useUiStore((s) => s.assistantOpen);
   const close = useUiStore((s) => s.closeAssistant);
   const context = useBrainContext();
+  const initialMessages = useMemo(readStoredChatMessages, []);
 
   const [input, setInput] = useState("");
   const transport = useMemo(
@@ -55,8 +85,8 @@ export function AssistantChat() {
     [context],
   );
 
-  const { messages, sendMessage, status, error, clearError } = useChat<OrbitChatMessage>({
-    messages: [INTRO],
+  const { messages, sendMessage, status, error, clearError, setMessages } = useChat<OrbitChatMessage>({
+    messages: initialMessages,
     transport,
     onError(err) {
       toast.error(err.message || "Orbit Brain is offline.");
@@ -65,6 +95,13 @@ export function AssistantChat() {
 
   const busy = status === "submitted" || status === "streaming";
   const offline = !brainConfigured || status === "error";
+  const taskContextLoaded = context.sourceStatus?.tasksLoaded ?? false;
+  const openCount = context.taskSummary?.open ?? 0;
+  const todayCount = context.taskSummary?.dueToday ?? 0;
+
+  useEffect(() => {
+    persistChatMessages(messages);
+  }, [messages]);
 
   async function send(text: string) {
     const trimmed = text.trim();
@@ -73,8 +110,17 @@ export function AssistantChat() {
       toast.error("Brain server not configured.");
       return;
     }
+    if (!taskContextLoaded) {
+      toast.info("Still loading your current tasks. Try again in a moment.");
+      return;
+    }
     setInput("");
     await sendMessage({ text: trimmed });
+  }
+
+  function clearChat() {
+    setMessages([INTRO]);
+    window.localStorage.removeItem(CHAT_STORAGE_KEY);
   }
 
   function onSubmit(e: FormEvent) {
@@ -86,13 +132,31 @@ export function AssistantChat() {
     <Sheet open={open} onOpenChange={(next) => !next && close()}>
       <SheetContent side="right" className="flex w-full flex-col p-0 sm:max-w-md" hideClose>
         <div className="flex items-center justify-between gap-2 border-b px-5 py-4">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-orbit-primary" aria-hidden />
-            <h2 className="text-base font-semibold text-foreground">Orbit Brain</h2>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-orbit-primary" aria-hidden />
+              <h2 className="text-base font-semibold text-foreground">Orbit Brain</h2>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              <Badge variant={taskContextLoaded ? "success" : "warning"} className="text-[10px]">
+                {taskContextLoaded ? "Context synced" : "Loading context"}
+              </Badge>
+              <Badge variant="neutral" className="text-[10px]">
+                {openCount} open
+              </Badge>
+              <Badge variant="neutral" className="text-[10px]">
+                {todayCount} today
+              </Badge>
+            </div>
           </div>
-          <Button variant="ghost" size="sm" onClick={close}>
-            Done
-          </Button>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button variant="ghost" size="sm" onClick={clearChat}>
+              Clear
+            </Button>
+            <Button variant="ghost" size="sm" onClick={close}>
+              Done
+            </Button>
+          </div>
         </div>
 
         <ScrollArea className="flex-1">
@@ -121,10 +185,16 @@ export function AssistantChat() {
             onChange={(e) => setInput(e.target.value)}
             placeholder={offline ? "Assistant offline — try again…" : "Describe a task or workout…"}
             className="rounded-full"
-            disabled={busy}
+            disabled={busy || !taskContextLoaded}
             autoFocus
           />
-          <Button type="submit" size="icon" className="shrink-0 rounded-full" aria-label="Send" disabled={busy}>
+          <Button
+            type="submit"
+            size="icon"
+            className="shrink-0 rounded-full"
+            aria-label="Send"
+            disabled={busy || !taskContextLoaded}
+          >
             <Send className="h-4 w-4" />
           </Button>
         </form>

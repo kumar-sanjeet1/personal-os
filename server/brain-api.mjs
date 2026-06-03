@@ -448,6 +448,8 @@ const CHAT_SYSTEM = `You are Orbit, a focused productivity assistant for a singl
 Rules:
 - ALWAYS answer by calling the orbit_respond tool.
 - Put a short, friendly message in "reply". Never claim you created, saved, logged, or moved anything — the owner confirms every draft in the app.
+- Treat CONTEXT from the Orbit PWA as the current source of truth for tasks, goals, projects, habits, workouts, and people. OpenClaw workspace memory is helpful background, but if it conflicts with CONTEXT, CONTEXT wins.
+- When the owner asks about current todos, today's tasks, overdue work, blockers, or what to do next, answer from CONTEXT.taskSummary, CONTEXT.todayTasks, and CONTEXT.openTasks. If CONTEXT.sourceStatus.tasksLoaded is false, say task context is still loading instead of guessing from memory.
 - Before adding a task_draft, compare the request with CONTEXT.recentTasks. If an active or completed task already covers the same work, do NOT add a duplicate draft. Instead, put a source-linked warning in "reply" using the matching task title, status, id when present, and suggest adding a note, reopening, or rescheduling the existing item.
 - Add a task_draft only when the owner describes work to do and no recent task already covers it. Write a clear imperative "title" and a 1–3 sentence "description" capturing intent and the definition of done.
 - Set "area" to "Work" when it relates to a company stream/project, otherwise "Personal".
@@ -625,7 +627,10 @@ function toAnthropicMessages(rawMessages) {
 async function handleAiChat(body) {
   const messages = toAnthropicMessages(body.messages);
   if (messages.length === 0) throw new Error("No message to respond to.");
-  const duplicate = findRecentDuplicate(messages[messages.length - 1]?.content || "", body.context);
+  const latestMessage = messages[messages.length - 1]?.content || "";
+  const taskStatusAnswer = answerTaskStatusQuestion(latestMessage, body.context);
+  if (taskStatusAnswer) return taskStatusAnswer;
+  const duplicate = findRecentDuplicate(latestMessage, body.context);
   if (duplicate) {
     const status = duplicate.status ? `, status: ${duplicate.status}` : "";
     const id = duplicate.id ? `, id: ${duplicate.id}` : "";
@@ -642,7 +647,7 @@ async function handleAiChat(body) {
     messages,
     tool: ORBIT_RESPOND_TOOL,
   });
-  const fallbackTask = fallbackTaskDraft(messages[messages.length - 1]?.content || "", body.context);
+  const fallbackTask = fallbackTaskDraft(latestMessage, body.context);
   const taskDrafts = input.task_drafts ?? [];
   const workoutDrafts = input.workout_drafts ?? [];
   const rescheduleDrafts = input.reschedule_drafts ?? [];
@@ -697,6 +702,68 @@ function fallbackTaskDraft(message, context) {
     dueAt: null,
     effortMinutes: null,
     tags: [],
+  };
+}
+
+function answerTaskStatusQuestion(message, context) {
+  const lower = String(message || "").toLowerCase();
+  const asksTaskState =
+    /\b(what|which|show|list|tell|how many|anything|todo|to-do|task|tasks|plan|today|overdue|blocked|next)\b/.test(lower) &&
+    /\b(todo|to-do|task|tasks|plan|today|overdue|blocked|due|next|open)\b/.test(lower) &&
+    !/\b(add|create|capture|new|remind|log|postpone|move|reschedule|skip)\b/.test(lower);
+  if (!asksTaskState) return null;
+
+  if (context?.sourceStatus && context.sourceStatus.tasksLoaded === false) {
+    return {
+      reply: "I do not have the current Orbit task context loaded yet. Wait a moment for Supabase to sync, then ask again.",
+      drafts: { tasks: [], workouts: [], reschedules: [] },
+    };
+  }
+
+  const summary = context?.taskSummary ?? {};
+  const wantsToday = /\b(today|due now|due today)\b/.test(lower);
+  const wantsBlocked = /\b(blocked|blocker|stuck)\b/.test(lower);
+  const wantsOverdue = /\b(overdue|late|missed)\b/.test(lower);
+  const wantsAllCurrent = /\b(current|todo|to-do|tasks|plan|open|all|next)\b/.test(lower);
+  const sourceTasks = wantsToday
+    ? context?.todayTasks
+    : wantsOverdue
+      ? context?.openTasks?.filter((task) => task.isOverdue)
+      : wantsBlocked && !wantsAllCurrent
+      ? context?.openTasks?.filter((task) => task.status === "blocked")
+      : context?.openTasks;
+  const tasks = Array.isArray(sourceTasks) ? sourceTasks : [];
+  const label = wantsToday ? "due today" : wantsOverdue ? "overdue" : wantsBlocked && !wantsAllCurrent ? "blocked" : "open";
+
+  if (tasks.length === 0) {
+    return {
+      reply:
+        `From Orbit's current task context: you have ${summary.open ?? 0} open tasks, ` +
+        `${summary.dueToday ?? 0} due today, ${summary.overdue ?? 0} overdue, and ${summary.blocked ?? 0} blocked. ` +
+        `I do not see any ${label} tasks in the app context right now.`,
+      drafts: { tasks: [], workouts: [], reschedules: [] },
+    };
+  }
+
+  const lines = tasks.slice(0, 8).map((task, index) => {
+    const meta = [
+      task.status,
+      task.priority,
+      task.due,
+      task.time,
+      task.project || task.stream,
+      task.blocker ? `blocked: ${task.blocker}` : null,
+    ].filter(Boolean);
+    return `${index + 1}. ${task.title}${meta.length ? ` (${meta.join(", ")})` : ""}`;
+  });
+  const more = tasks.length > lines.length ? `\n\nPlus ${tasks.length - lines.length} more ${label} tasks.` : "";
+
+  return {
+    reply:
+      `From Orbit's current Supabase context: ${summary.open ?? tasks.length} open, ` +
+      `${summary.dueToday ?? 0} due today, ${summary.overdue ?? 0} overdue, ${summary.blocked ?? 0} blocked.\n\n` +
+      `${label[0].toUpperCase()}${label.slice(1)} tasks:\n${lines.join("\n")}${more}`,
+    drafts: { tasks: [], workouts: [], reschedules: [] },
   };
 }
 

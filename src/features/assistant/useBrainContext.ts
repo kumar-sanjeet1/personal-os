@@ -7,6 +7,8 @@ import { useGoals } from "@/hooks/useGoals";
 import { usePeople } from "@/hooks/usePeople";
 import { useTasks } from "@/hooks/useTasks";
 import { useExercises, useExercisePerformances } from "@/hooks/useWorkouts";
+import { isOverdue, isToday } from "@/lib/dateUtils";
+import type { Task } from "@/types/domain";
 
 /**
  * Assemble the context the Brain server needs to map names → real ids and reason
@@ -23,30 +25,73 @@ export function useBrainContext(): BrainContext {
   const performances = useExercisePerformances();
 
   return useMemo<BrainContext>(
-    () => ({
-      today: new Date().toISOString().slice(0, 10),
-      streams: (streams.data ?? []).map((s) => ({ id: s.id, name: s.name })),
-      projects: (projects.data ?? []).map((p) => ({ id: p.id, name: p.name, streamId: p.streamId })),
-      goals: (goals.data ?? []).map((g) => ({ id: g.id, title: g.title, area: String(g.area) })),
-      people: (people.data ?? []).map((p) => ({ id: p.id, name: p.name })),
-      exercises: (exercises.data ?? []).map((e) => ({ name: e.name, muscleGroup: e.muscleGroup })),
-	      recentWorkouts: (performances.data ?? [])
-	        .slice(0, 12)
-	        .map((p) => ({ exercise: p.exerciseName, muscleGroup: p.muscleGroup, lastDate: p.lastDate })),
-	      recentTasks: (tasks.data ?? [])
-	        .slice(0, 30)
-	        .map((t) => ({
-	          id: t.id,
-	          title: t.title,
-	          status: t.status,
-	          area: t.area,
-	          streamId: t.streamId ?? null,
-	          projectId: t.projectId ?? null,
-	          goalId: t.goalId ?? null,
-	          priority: t.priority,
-	          dueAt: t.dueAt ?? null,
-	        })),
-	    }),
-    [streams.data, projects.data, goals.data, people.data, tasks.data, exercises.data, performances.data],
+    () => {
+      const allTasks = tasks.data ?? [];
+      const openTasks = allTasks.filter((task) => !["done", "skipped"].includes(task.status));
+      const toTaskContext = (task: Task) => ({
+        id: task.id,
+        title: task.title,
+        status: task.status,
+        area: task.area,
+        streamId: task.streamId ?? null,
+        projectId: task.projectId ?? null,
+        goalId: task.goalId ?? null,
+        priority: task.priority,
+        dueAt: task.dueAt ?? null,
+        isToday: isToday(task.dueAt),
+        isOverdue: isOverdue(task.dueAt),
+        due: task.due,
+        time: task.time,
+        effort: task.effort,
+        stream: task.stream,
+        project: task.project,
+        goal: task.goal ?? null,
+        blocker: task.blocker ?? null,
+      });
+
+      return {
+        today: new Date().toISOString().slice(0, 10),
+        sourceStatus: {
+          tasksLoaded: tasks.isSuccess,
+          streamsLoaded: streams.isSuccess,
+          projectsLoaded: projects.isSuccess,
+          goalsLoaded: goals.isSuccess,
+          peopleLoaded: people.isSuccess,
+        },
+        taskSummary: {
+          total: allTasks.length,
+          open: openTasks.length,
+          dueToday: openTasks.filter((task) => isToday(task.dueAt)).length,
+          overdue: openTasks.filter((task) => isOverdue(task.dueAt)).length,
+          blocked: openTasks.filter((task) => task.status === "blocked").length,
+          completed: allTasks.filter((task) => task.status === "done").length,
+        },
+        streams: (streams.data ?? []).map((s) => ({ id: s.id, name: s.name })),
+        projects: (projects.data ?? []).map((p) => ({ id: p.id, name: p.name, streamId: p.streamId })),
+        goals: (goals.data ?? []).map((g) => ({ id: g.id, title: g.title, area: String(g.area) })),
+        people: (people.data ?? []).map((p) => ({ id: p.id, name: p.name })),
+        exercises: (exercises.data ?? []).map((e) => ({ name: e.name, muscleGroup: e.muscleGroup })),
+        recentWorkouts: (performances.data ?? [])
+          .slice(0, 12)
+          .map((p) => ({ exercise: p.exerciseName, muscleGroup: p.muscleGroup, lastDate: p.lastDate })),
+        recentTasks: allTasks.slice(0, 50).map(toTaskContext),
+        todayTasks: openTasks.filter((task) => isToday(task.dueAt)).slice(0, 30).map(toTaskContext),
+        openTasks: openTasks.slice(0, 60).map(toTaskContext),
+      };
+    },
+    [
+      streams.data,
+      streams.isSuccess,
+      projects.data,
+      projects.isSuccess,
+      goals.data,
+      goals.isSuccess,
+      people.data,
+      people.isSuccess,
+      tasks.data,
+      tasks.isSuccess,
+      exercises.data,
+      performances.data,
+    ],
   );
 }

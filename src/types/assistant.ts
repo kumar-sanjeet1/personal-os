@@ -68,6 +68,21 @@ export type OrbitChatMessage = UIMessage<unknown, { drafts: AssistantDrafts }>;
 /** Context the PWA assembles and sends so the model maps names → real ids. */
 export type BrainContext = {
   today: string;
+  sourceStatus?: {
+    tasksLoaded: boolean;
+    streamsLoaded: boolean;
+    projectsLoaded: boolean;
+    goalsLoaded: boolean;
+    peopleLoaded: boolean;
+  };
+  taskSummary?: {
+    total: number;
+    open: number;
+    dueToday: number;
+    overdue: number;
+    blocked: number;
+    completed: number;
+  };
   streams: { id: string; name: string }[];
   projects: { id: string; name: string; streamId: string | null }[];
   goals: { id: string; title: string; area: string }[];
@@ -84,5 +99,16 @@ export type BrainContext = {
     goalId: string | null;
     priority: string;
     dueAt: string | null;
+    isToday?: boolean;
+    isOverdue?: boolean;
+    due?: string;
+    time?: string;
+    effort?: string;
+    stream?: string;
+    project?: string;
+    goal?: string | null;
+    blocker?: string | null;
   }[];
+  todayTasks?: BrainContext["recentTasks"];
+  openTasks?: BrainContext["recentTasks"];
 };
