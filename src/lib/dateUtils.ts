@@ -8,6 +8,13 @@ function startOfDay(d: Date): Date {
   return c;
 }
 
+export function localIsoDate(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 /** True when `iso` is a valid timestamp strictly before the start of today. */
 export function isOverdue(iso?: string | null): boolean {
   if (!iso) return false;
@@ -21,6 +28,14 @@ export function isToday(iso?: string | null): boolean {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return false;
   return startOfDay(d).getTime() === startOfDay(new Date()).getTime();
+}
+
+export function isTomorrow(iso?: string | null): boolean {
+  if (!iso) return false;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return false;
+  const tomorrow = startOfDay(new Date()).getTime() + DAY_MS;
+  return startOfDay(d).getTime() === tomorrow;
 }
 
 /** Human-readable due label: "Today", "Tomorrow", "2 days overdue", "Fri 6 Jun". */

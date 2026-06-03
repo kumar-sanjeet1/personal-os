@@ -236,7 +236,7 @@ function MessageBlock({ message }: { message: OrbitChatMessage }) {
             isUser ? "bg-primary text-primary-foreground" : "border bg-card text-foreground",
           )}
         >
-          <p className="whitespace-pre-wrap">{text}</p>
+          {isUser ? <p className="whitespace-pre-wrap">{text}</p> : <AssistantMessageText text={text} />}
         </div>
       </div>
 
@@ -249,6 +249,86 @@ function MessageBlock({ message }: { message: OrbitChatMessage }) {
       )}
     </div>
   );
+}
+
+function AssistantMessageText({ text }: { text: string }) {
+  const lines = text.split("\n");
+  const blocks: JSX.Element[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    if (!line) {
+      i += 1;
+      continue;
+    }
+
+    const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
+    if (bulletMatch) {
+      const items: string[] = [];
+      while (i < lines.length) {
+        const match = lines[i].trim().match(/^[-*•]\s+(.+)$/);
+        if (!match) break;
+        items.push(match[1]);
+        i += 1;
+      }
+      blocks.push(
+        <ul key={`ul-${blocks.length}`} className="ml-4 list-disc space-y-1">
+          {items.map((item, index) => (
+            <li key={index}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ul>,
+      );
+      continue;
+    }
+
+    const numberMatch = line.match(/^\d+[.)]\s+(.+)$/);
+    if (numberMatch) {
+      const items: string[] = [];
+      while (i < lines.length) {
+        const match = lines[i].trim().match(/^\d+[.)]\s+(.+)$/);
+        if (!match) break;
+        items.push(match[1]);
+        i += 1;
+      }
+      blocks.push(
+        <ol key={`ol-${blocks.length}`} className="ml-4 list-decimal space-y-1">
+          {items.map((item, index) => (
+            <li key={index}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ol>,
+      );
+      continue;
+    }
+
+    const paragraph: string[] = [];
+    while (i < lines.length && lines[i].trim() && !/^[-*•]\s+/.test(lines[i].trim()) && !/^\d+[.)]\s+/.test(lines[i].trim())) {
+      paragraph.push(lines[i].trim());
+      i += 1;
+    }
+
+    const joined = paragraph.join(" ");
+    blocks.push(
+      <p key={`p-${blocks.length}`} className={cn(joined.endsWith(":") && "font-medium")}>
+        {renderInlineMarkdown(joined)}
+      </p>,
+    );
+  }
+
+  return <div className="space-y-2 leading-relaxed">{blocks}</div>;
+}
+
+function renderInlineMarkdown(text: string) {
+  return text.split(/(\*\*[^*]+\*\*)/g).map((part, index) => {
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return (
+        <strong key={index} className="font-semibold">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return part;
+  });
 }
 
 function TypingDots() {

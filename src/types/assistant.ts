@@ -92,6 +92,7 @@ export type BrainContext = {
   recentTasks: {
     id: string;
     title: string;
+    description?: string | null;
     status: string;
     area: string;
     streamId: string | null;
@@ -100,6 +101,7 @@ export type BrainContext = {
     priority: string;
     dueAt: string | null;
     isToday?: boolean;
+    isTomorrow?: boolean;
     isOverdue?: boolean;
     due?: string;
     time?: string;
@@ -110,5 +112,6 @@ export type BrainContext = {
     blocker?: string | null;
   }[];
   todayTasks?: BrainContext["recentTasks"];
+  tomorrowTasks?: BrainContext["recentTasks"];
   openTasks?: BrainContext["recentTasks"];
 };

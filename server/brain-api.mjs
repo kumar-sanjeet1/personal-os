@@ -449,7 +449,7 @@ Rules:
 - ALWAYS answer by calling the orbit_respond tool.
 - Put a short, friendly message in "reply". Never claim you created, saved, logged, or moved anything — the owner confirms every draft in the app.
 - Treat CONTEXT from the Orbit PWA as the current source of truth for tasks, goals, projects, habits, workouts, and people. OpenClaw workspace memory is helpful background, but if it conflicts with CONTEXT, CONTEXT wins.
-- When the owner asks about current todos, today's tasks, overdue work, blockers, or what to do next, answer from CONTEXT.taskSummary, CONTEXT.todayTasks, and CONTEXT.openTasks. If CONTEXT.sourceStatus.tasksLoaded is false, say task context is still loading instead of guessing from memory.
+- When the owner asks about current todos, pending issues, meetings, today's tasks, tomorrow's tasks, overdue work, blockers, or what to do next, answer from CONTEXT.taskSummary, CONTEXT.todayTasks, CONTEXT.tomorrowTasks, and CONTEXT.openTasks. Meetings are currently stored as tasks, so search task titles and descriptions for meeting-like terms. If CONTEXT.sourceStatus.tasksLoaded is false and no task arrays are available, say task context is still loading instead of guessing from memory.
 - Before adding a task_draft, compare the request with CONTEXT.recentTasks. If an active or completed task already covers the same work, do NOT add a duplicate draft. Instead, put a source-linked warning in "reply" using the matching task title, status, id when present, and suggest adding a note, reopening, or rescheduling the existing item.
 - Add a task_draft only when the owner describes work to do and no recent task already covers it. Write a clear imperative "title" and a 1–3 sentence "description" capturing intent and the definition of done.
 - Set "area" to "Work" when it relates to a company stream/project, otherwise "Personal".
@@ -707,13 +707,20 @@ function fallbackTaskDraft(message, context) {
 
 function answerTaskStatusQuestion(message, context) {
   const lower = String(message || "").toLowerCase();
+  const mutationWords = /\b(add|create|capture|new|remind|log|postpone|move|reschedule|skip)\b/.test(lower);
+  const openTasks = Array.isArray(context?.openTasks) ? context.openTasks : [];
+  const todayTasks = Array.isArray(context?.todayTasks) ? context.todayTasks : [];
+  const tomorrowTasks = Array.isArray(context?.tomorrowTasks) ? context.tomorrowTasks : openTasks.filter((task) => task.isTomorrow);
+  const hasTaskPayload = openTasks.length > 0 || todayTasks.length > 0 || tomorrowTasks.length > 0;
+  const asksMeetingState =
+    /\b(meeting|meetings|meet|call|calls|appointment|appointments|agenda|calendar)\b/.test(lower) && !mutationWords;
   const asksTaskState =
-    /\b(what|which|show|list|tell|how many|anything|todo|to-do|task|tasks|plan|today|overdue|blocked|next)\b/.test(lower) &&
-    /\b(todo|to-do|task|tasks|plan|today|overdue|blocked|due|next|open)\b/.test(lower) &&
-    !/\b(add|create|capture|new|remind|log|postpone|move|reschedule|skip)\b/.test(lower);
-  if (!asksTaskState) return null;
+    /\b(what|which|show|list|tell|how many|anything|any|todo|to-do|task|tasks|plan|today|tomorrow|overdue|blocked|next|pending|issue|issues)\b/.test(lower) &&
+    /\b(todo|to-do|task|tasks|plan|today|tomorrow|overdue|blocked|due|next|open|pending|issue|issues)\b/.test(lower) &&
+    !mutationWords;
+  if (!asksTaskState && !asksMeetingState) return null;
 
-  if (context?.sourceStatus && context.sourceStatus.tasksLoaded === false) {
+  if (context?.sourceStatus && context.sourceStatus.tasksLoaded === false && !hasTaskPayload) {
     return {
       reply: "I do not have the current Orbit task context loaded yet. Wait a moment for Supabase to sync, then ask again.",
       drafts: { tasks: [], workouts: [], reschedules: [] },
@@ -722,25 +729,43 @@ function answerTaskStatusQuestion(message, context) {
 
   const summary = context?.taskSummary ?? {};
   const wantsToday = /\b(today|due now|due today)\b/.test(lower);
+  const wantsTomorrow = /\b(tomorrow|next day)\b/.test(lower);
   const wantsBlocked = /\b(blocked|blocker|stuck)\b/.test(lower);
   const wantsOverdue = /\b(overdue|late|missed)\b/.test(lower);
   const wantsAllCurrent = /\b(current|todo|to-do|tasks|plan|open|all|next)\b/.test(lower);
-  const sourceTasks = wantsToday
-    ? context?.todayTasks
+  let sourceTasks = wantsToday
+    ? todayTasks
+    : wantsTomorrow
+      ? tomorrowTasks
     : wantsOverdue
-      ? context?.openTasks?.filter((task) => task.isOverdue)
+      ? openTasks.filter((task) => task.isOverdue)
       : wantsBlocked && !wantsAllCurrent
-      ? context?.openTasks?.filter((task) => task.status === "blocked")
-      : context?.openTasks;
+      ? openTasks.filter((task) => task.status === "blocked")
+      : openTasks;
+  if (asksMeetingState) sourceTasks = sourceTasks.filter(isMeetingLikeTask);
   const tasks = Array.isArray(sourceTasks) ? sourceTasks : [];
-  const label = wantsToday ? "due today" : wantsOverdue ? "overdue" : wantsBlocked && !wantsAllCurrent ? "blocked" : "open";
+  const label = asksMeetingState
+    ? wantsToday
+      ? "meetings today"
+      : wantsTomorrow
+        ? "meetings tomorrow"
+        : "meeting tasks"
+    : wantsToday
+      ? "due today"
+      : wantsTomorrow
+        ? "due tomorrow"
+        : wantsOverdue
+          ? "overdue"
+          : wantsBlocked && !wantsAllCurrent
+            ? "blocked"
+            : "open";
 
   if (tasks.length === 0) {
     return {
       reply:
         `From Orbit's current task context: you have ${summary.open ?? 0} open tasks, ` +
         `${summary.dueToday ?? 0} due today, ${summary.overdue ?? 0} overdue, and ${summary.blocked ?? 0} blocked. ` +
-        `I do not see any ${label} tasks in the app context right now.`,
+        `I do not see any ${label} in the app context right now.`,
       drafts: { tasks: [], workouts: [], reschedules: [] },
     };
   }
@@ -752,6 +777,7 @@ function answerTaskStatusQuestion(message, context) {
       task.due,
       task.time,
       task.project || task.stream,
+      task.description,
       task.blocker ? `blocked: ${task.blocker}` : null,
     ].filter(Boolean);
     return `${index + 1}. ${task.title}${meta.length ? ` (${meta.join(", ")})` : ""}`;
@@ -762,9 +788,14 @@ function answerTaskStatusQuestion(message, context) {
     reply:
       `From Orbit's current Supabase context: ${summary.open ?? tasks.length} open, ` +
       `${summary.dueToday ?? 0} due today, ${summary.overdue ?? 0} overdue, ${summary.blocked ?? 0} blocked.\n\n` +
-      `${label[0].toUpperCase()}${label.slice(1)} tasks:\n${lines.join("\n")}${more}`,
+      `${label[0].toUpperCase()}${label.slice(1)}:\n${lines.join("\n")}${more}`,
     drafts: { tasks: [], workouts: [], reschedules: [] },
   };
+}
+
+function isMeetingLikeTask(task) {
+  const text = `${task?.title || ""} ${task?.description || ""} ${task?.tag || ""}`.toLowerCase();
+  return /\b(meeting|meet|call|appointment|agenda|sync|standup|review)\b/.test(text);
 }
 
 function safeDraftReply(reply, drafts, usedFallback) {

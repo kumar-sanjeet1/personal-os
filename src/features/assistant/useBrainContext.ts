@@ -7,7 +7,7 @@ import { useGoals } from "@/hooks/useGoals";
 import { usePeople } from "@/hooks/usePeople";
 import { useTasks } from "@/hooks/useTasks";
 import { useExercises, useExercisePerformances } from "@/hooks/useWorkouts";
-import { isOverdue, isToday } from "@/lib/dateUtils";
+import { isOverdue, isToday, isTomorrow, localIsoDate } from "@/lib/dateUtils";
 import type { Task } from "@/types/domain";
 
 /**
@@ -31,6 +31,7 @@ export function useBrainContext(): BrainContext {
       const toTaskContext = (task: Task) => ({
         id: task.id,
         title: task.title,
+        description: task.description ?? null,
         status: task.status,
         area: task.area,
         streamId: task.streamId ?? null,
@@ -39,6 +40,7 @@ export function useBrainContext(): BrainContext {
         priority: task.priority,
         dueAt: task.dueAt ?? null,
         isToday: isToday(task.dueAt),
+        isTomorrow: isTomorrow(task.dueAt),
         isOverdue: isOverdue(task.dueAt),
         due: task.due,
         time: task.time,
@@ -50,7 +52,7 @@ export function useBrainContext(): BrainContext {
       });
 
       return {
-        today: new Date().toISOString().slice(0, 10),
+        today: localIsoDate(),
         sourceStatus: {
           tasksLoaded: tasks.isSuccess,
           streamsLoaded: streams.isSuccess,
@@ -76,6 +78,7 @@ export function useBrainContext(): BrainContext {
           .map((p) => ({ exercise: p.exerciseName, muscleGroup: p.muscleGroup, lastDate: p.lastDate })),
         recentTasks: allTasks.slice(0, 50).map(toTaskContext),
         todayTasks: openTasks.filter((task) => isToday(task.dueAt)).slice(0, 30).map(toTaskContext),
+        tomorrowTasks: openTasks.filter((task) => isTomorrow(task.dueAt)).slice(0, 30).map(toTaskContext),
         openTasks: openTasks.slice(0, 60).map(toTaskContext),
       };
     },
