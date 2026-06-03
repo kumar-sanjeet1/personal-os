@@ -614,6 +614,17 @@ function toAnthropicMessages(rawMessages) {
 async function handleAiChat(body) {
   const messages = toAnthropicMessages(body.messages);
   if (messages.length === 0) throw new Error("No message to respond to.");
+  const duplicate = findRecentDuplicate(messages[messages.length - 1]?.content || "", body.context);
+  if (duplicate) {
+    const status = duplicate.status ? `, status: ${duplicate.status}` : "";
+    const id = duplicate.id ? `, id: ${duplicate.id}` : "";
+    return {
+      reply:
+        `This looks already covered by "${duplicate.title}"${id}${status}. ` +
+        "I won't add a duplicate draft. Add a note, reopen it, or reschedule the existing item if something changed.",
+      drafts: { tasks: [], workouts: [], reschedules: [] },
+    };
+  }
   const input = await runForcedTool({
     model: CHAT_MODEL,
     system: systemWithContext(CHAT_SYSTEM, body.context),
@@ -628,6 +639,56 @@ async function handleAiChat(body) {
       reschedules: input.reschedule_drafts ?? [],
     },
   };
+}
+
+const DUPLICATE_STOP_WORDS = new Set([
+  "a",
+  "add",
+  "an",
+  "and",
+  "at",
+  "by",
+  "for",
+  "high",
+  "in",
+  "low",
+  "medium",
+  "priority",
+  "task",
+  "the",
+  "to",
+  "tomorrow",
+  "today",
+  "work",
+]);
+
+function tokenizeForDuplicate(value) {
+  return new Set(
+    String(value || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .split(/\s+/)
+      .filter((token) => token.length > 2 && !DUPLICATE_STOP_WORDS.has(token)),
+  );
+}
+
+function findRecentDuplicate(message, context) {
+  const messageTokens = tokenizeForDuplicate(message);
+  if (messageTokens.size < 2) return null;
+  const tasks = Array.isArray(context?.recentTasks) ? context.recentTasks : [];
+  let best = null;
+  for (const task of tasks) {
+    const titleTokens = tokenizeForDuplicate(task.title);
+    if (titleTokens.size < 2) continue;
+    const overlap = [...titleTokens].filter((token) => messageTokens.has(token)).length;
+    const coverage = overlap / titleTokens.size;
+    const precision = overlap / messageTokens.size;
+    const exactTitle = String(message || "").toLowerCase().includes(String(task.title || "").toLowerCase());
+    if (!exactTitle && coverage < 0.75 && !(coverage >= 0.6 && precision >= 0.45)) continue;
+    const score = exactTitle ? 1 : coverage + precision;
+    if (!best || score > best.score) best = { ...task, score };
+  }
+  return best;
 }
 
 async function handleBrief(body) {
