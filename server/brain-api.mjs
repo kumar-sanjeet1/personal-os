@@ -82,6 +82,36 @@ const supabase =
 const SOURCE_VALUES = new Set(["pwa", "pwa_chat", "mcp", "external_api", "import", "system"]);
 const safeSource = (s) => (SOURCE_VALUES.has(s) ? s : "external_api");
 
+// Single owner's timezone, used for all bare-date → datetime conversions. JS
+// getTimezoneOffset() convention (IST = UTC+5:30 → -330). Override per deployment.
+const DEFAULT_TZ_OFFSET_MINUTES = Number(process.env.ORBIT_TZ_OFFSET_MINUTES ?? -330);
+// Bound every heavy Supabase query so one slow scan can't wedge the request loop.
+const QUERY_TIMEOUT_MS = Number(process.env.ORBIT_QUERY_TIMEOUT_MS || 10_000);
+// When set, a failed audit-event insert fails the whole write (default: log + continue).
+const STRICT_AUDIT = process.env.ORBIT_STRICT_AUDIT === "1";
+
+const bounded = (query) => query.abortSignal(AbortSignal.timeout(QUERY_TIMEOUT_MS));
+
+/** Bare YYYY-MM-DD → 17:00 local, returned as an ISO UTC string (TZ-correct). */
+function dueAtFromLocalDate(dateStr, offsetMinutes = DEFAULT_TZ_OFFSET_MINUTES, hour = 17, minute = 0) {
+  const d = localDateTimeToUtc(dateStr, hour, minute, offsetMinutes);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/** Normalize any date/datetime to an ISO UTC string; bare dates default to 17:00 local. */
+function normalizeDueAt(value, offsetMinutes = DEFAULT_TZ_OFFSET_MINUTES) {
+  if (value == null || value === "") return null;
+  const s = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return dueAtFromLocalDate(s, offsetMinutes);
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/** Today's date (YYYY-MM-DD) in the configured local timezone. */
+function todayLocalDate(offsetMinutes = DEFAULT_TZ_OFFSET_MINUTES) {
+  return new Date(Date.now() - offsetMinutes * 60_000).toISOString().slice(0, 10);
+}
+
 // Single-owner: stamp writes with this owner. Prefer ORBIT_OWNER_ID; otherwise
 // resolve (and cache) the owner from any existing task row.
 let cachedOwnerId = process.env.ORBIT_OWNER_ID || null;
@@ -156,7 +186,8 @@ function memoryRepo() {
       };
     },
     async getToday(date) {
-      return store.tasks.filter((t) => !date || t.due_date === date);
+      const day = date || todayLocalDate();
+      return store.tasks.filter((t) => t.due_date === day);
     },
     async getWeek(date) {
       return { date: date || null, tasks: store.tasks, goals: store.goals, proposals: store.proposals };
@@ -180,6 +211,13 @@ function memoryRepo() {
     async listTasks() {
       return store.tasks;
     },
+    async deleteTask(id) {
+      const idx = store.tasks.findIndex((t) => t.id === id);
+      if (idx < 0) return null;
+      const [task] = store.tasks.splice(idx, 1);
+      store.events = store.events.filter((e) => e.task_id !== id);
+      return { deleted: true, id, title: task.title };
+    },
     async prepareWeeklyReview(date) {
       return {
         date: date || null,
@@ -196,6 +234,40 @@ function memoryRepo() {
 function supabaseRepo() {
   const tasksSelect = () => supabase.from("tasks").select(SB_TASK_SELECT);
 
+  // Resolve a stream NAME (e.g. "Growth") to its real id — never streams[0].
+  let streamMap = null;
+  async function resolveStreamId(name) {
+    if (!name) return undefined;
+    if (!streamMap) {
+      const { data, error } = await bounded(supabase.from("streams").select("id,name"));
+      // Don't cache a failed lookup as empty — that would silently mislabel every
+      // task. Throw so the write fails clearly; streamMap stays null and retries.
+      if (error) throw new Error(`streams lookup failed: ${error.message}`);
+      streamMap = new Map((data || []).map((s) => [String(s.name).toLowerCase().trim(), s.id]));
+    }
+    return streamMap.get(String(name).toLowerCase().trim());
+  }
+
+  /**
+   * Code-only area↔stream wiring (tasks have no `area` column — it's derived from
+   * stream_id). Returns a patch (maybe { stream_id }) and pushes a warning when a
+   * request can't be honored, so nothing is silently dropped.
+   */
+  async function streamPatchForArea({ area, stream }, warnings) {
+    if (stream != null && stream !== "") {
+      const id = await resolveStreamId(stream);
+      if (id) return { stream_id: id };
+      warnings.push(`stream "${stream}" not found — task left unattached`);
+      return {};
+    }
+    if (typeof area === "string") {
+      const a = area.toLowerCase();
+      if (a === "personal") return { stream_id: null };
+      if (a === "work") warnings.push('area "work" needs a stream — pass `stream` (e.g. "Growth"); area unchanged');
+    }
+    return {};
+  }
+
   async function sbEvent(taskId, ownerId, eventType, note, before, after, source) {
     const { error } = await supabase.from("task_events").insert({
       task_id: taskId,
@@ -206,13 +278,15 @@ function supabaseRepo() {
       after_value: after ?? null,
       source: safeSource(source),
     });
-    // Non-fatal (mirrors the PWA's appendTaskEvent) but never silent.
-    if (error) console.error("task_events insert failed (non-fatal):", error.message);
+    if (error) {
+      if (STRICT_AUDIT) throw new Error(`Audit event failed: ${error.message}`);
+      console.error("task_events insert failed (non-fatal):", error.message);
+    }
   }
 
   async function searchTasks(query) {
     const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
-    const { data, error } = await tasksSelect().order("updated_at", { ascending: false }).limit(200);
+    const { data, error } = await bounded(tasksSelect().order("updated_at", { ascending: false }).limit(200));
     if (error) throw new Error(error.message);
     return (data || [])
       .map(sbRowToTask)
@@ -248,8 +322,13 @@ function supabaseRepo() {
 
   async function createTask(input, source) {
     const ownerId = await getOwnerId();
-    const dueAt =
-      input.due_at || (input.due_date ? new Date(`${input.due_date}T17:00:00Z`).toISOString() : null);
+    const warnings = [];
+    const dueAt = normalizeDueAt(input.due_at ?? input.due_date);
+    const streamPatch = await streamPatchForArea(input, warnings);
+    const stream_id =
+      input.stream_id !== undefined ? input.stream_id
+        : "stream_id" in streamPatch ? streamPatch.stream_id
+          : null;
     const { data, error } = await supabase
       .from("tasks")
       .insert({
@@ -257,9 +336,9 @@ function supabaseRepo() {
         title: input.title,
         description: input.description ?? null,
         status: input.status || "todo",
-        priority: input.priority || "medium",
+        priority: (input.priority || "medium").toLowerCase(),
         due_at: dueAt,
-        stream_id: input.stream_id ?? null,
+        stream_id,
         project_id: input.project_id ?? null,
         goal_id: input.goal_id ?? null,
         flexibility: input.flexibility || "flexible",
@@ -269,26 +348,38 @@ function supabaseRepo() {
     if (error) throw new Error(error.message);
     const task = sbRowToTask(data);
     await sbEvent(task.id, ownerId, "created", input.note || "Task created", null, task, source);
+    if (warnings.length) task.warnings = warnings;
     return task;
   }
 
   async function updateTask(id, changes = {}, note, source) {
     // Service-role bypasses RLS, so scope every mutation to the owner explicitly.
     const ownerId = await getOwnerId();
-    const { data: beforeRow } = await tasksSelect().eq("id", id).eq("owner_id", ownerId).maybeSingle();
+    const { data: beforeRow } = await bounded(tasksSelect().eq("id", id).eq("owner_id", ownerId)).maybeSingle();
     if (!beforeRow) return null;
     const before = sbRowToTask(beforeRow);
-    const { event_type: eventType, note: changeNote, due_date: dueDate, ...rest } = changes;
+    const warnings = [];
+    // Destructure known fields; anything left in `unknown` is reported, never applied.
+    const {
+      event_type: eventType, note: changeNote, due_date: dueDate, area, stream,
+      status, priority, title, description, due_at: dueAtIn, stream_id, project_id, goal_id,
+      ...unknown
+    } = changes;
     const patch = { updated_at: new Date().toISOString() };
-    if (rest.status) patch.status = rest.status;
-    if (rest.priority) patch.priority = rest.priority;
-    if (rest.title) patch.title = rest.title;
-    if (rest.description !== undefined) patch.description = rest.description;
-    if (rest.due_at !== undefined) patch.due_at = rest.due_at;
-    if (dueDate) patch.due_at = new Date(`${dueDate}T17:00:00Z`).toISOString();
-    if (rest.stream_id !== undefined) patch.stream_id = rest.stream_id;
-    if (rest.project_id !== undefined) patch.project_id = rest.project_id;
-    if (rest.goal_id !== undefined) patch.goal_id = rest.goal_id;
+    if (status) patch.status = status;
+    if (priority) patch.priority = String(priority).toLowerCase();
+    if (title) patch.title = title;
+    if (description !== undefined) patch.description = description;
+    // Prefer an explicit due_at (null clears it); only derive from a bare due_date when absent.
+    if (dueAtIn !== undefined) patch.due_at = dueAtIn === null ? null : normalizeDueAt(dueAtIn);
+    else if (dueDate) patch.due_at = normalizeDueAt(dueDate);
+    if (project_id !== undefined) patch.project_id = project_id;
+    if (goal_id !== undefined) patch.goal_id = goal_id;
+    if (stream_id !== undefined) patch.stream_id = stream_id;
+    // area/stream → stream_id (code-only area wiring); explicit stream_id above wins.
+    const streamPatch = await streamPatchForArea({ area, stream }, warnings);
+    if ("stream_id" in streamPatch && stream_id === undefined) patch.stream_id = streamPatch.stream_id;
+    for (const k of Object.keys(unknown)) warnings.push(`unsupported field "${k}" ignored`);
     const { data, error } = await supabase
       .from("tasks")
       .update(patch)
@@ -299,6 +390,7 @@ function supabaseRepo() {
     if (error) throw new Error(error.message);
     const after = sbRowToTask(data);
     await sbEvent(id, ownerId, eventType || "updated", note ?? changeNote ?? "Task updated", before, after, source);
+    if (warnings.length) after.warnings = warnings;
     return after;
   }
 
@@ -316,18 +408,23 @@ function supabaseRepo() {
   }
 
   async function getToday(date) {
-    let q = tasksSelect();
-    if (date) q = q.gte("due_at", `${date}T00:00:00Z`).lte("due_at", `${date}T23:59:59.999Z`);
-    const { data, error } = await q;
+    // Default to today (local TZ). Half-open [day 00:00 local, next day 00:00 local).
+    // perf: tasks.due_at is unindexed — add an index for scale (no migration here).
+    const day = date || todayLocalDate();
+    const start = dueAtFromLocalDate(day, DEFAULT_TZ_OFFSET_MINUTES, 0, 0);
+    const end = dueAtFromLocalDate(addDaysLocal(day, 1), DEFAULT_TZ_OFFSET_MINUTES, 0, 0);
+    const { data, error } = await bounded(
+      tasksSelect().gte("due_at", start).lt("due_at", end).order("due_at", { ascending: true }),
+    );
     if (error) throw new Error(error.message);
     return (data || []).map(sbRowToTask);
   }
 
   async function getWeek(date) {
     const [tasks, goals, proposals] = await Promise.all([
-      tasksSelect(),
-      supabase.from("goals").select("*"),
-      supabase.from("brain_proposals").select("*"),
+      bounded(tasksSelect()),
+      bounded(supabase.from("goals").select("*")),
+      bounded(supabase.from("brain_proposals").select("*")),
     ]);
     return {
       date: date || null,
@@ -393,10 +490,19 @@ function supabaseRepo() {
       );
       return { action: "proposal_created", proposal };
     }
-    return {
-      action: "task_created",
-      task: await createTask({ title: text.replace(/^(add|create|task:?)\s+/i, "") }, source),
-    };
+    const parsed = parseCapture(text, DEFAULT_TZ_OFFSET_MINUTES);
+    const task = await createTask(
+      {
+        title: parsed.title,
+        due_at: parsed.due_at,
+        priority: parsed.priority,
+        area: parsed.area,
+        stream: parsed.stream,
+        note: `Captured: ${text}`,
+      },
+      source,
+    );
+    return { action: "task_created", task, parsed };
   }
 
   async function context(query, depth) {
@@ -424,16 +530,27 @@ function supabaseRepo() {
   }
 
   async function listTasks() {
-    const { data, error } = await tasksSelect().order("updated_at", { ascending: false });
+    const { data, error } = await bounded(tasksSelect().order("updated_at", { ascending: false }));
     if (error) throw new Error(error.message);
     return (data || []).map(sbRowToTask);
   }
 
+  /** Owner-scoped HARD delete (no `deleted` status in the enum without a migration;
+   *  task_events cascade via FK). Returns null if the task doesn't exist. */
+  async function deleteTask(id) {
+    const ownerId = await getOwnerId();
+    const { data: row } = await bounded(tasksSelect().eq("id", id).eq("owner_id", ownerId)).maybeSingle();
+    if (!row) return null;
+    const { error } = await supabase.from("tasks").delete().eq("id", id).eq("owner_id", ownerId);
+    if (error) throw new Error(error.message);
+    return { deleted: true, id, title: row.title };
+  }
+
   async function prepareWeeklyReview(date) {
     const [tasks, goals, proposals] = await Promise.all([
-      tasksSelect(),
-      supabase.from("goals").select("*"),
-      supabase.from("brain_proposals").select("*").eq("status", "pending"),
+      bounded(tasksSelect()),
+      bounded(supabase.from("goals").select("*")),
+      bounded(supabase.from("brain_proposals").select("*").eq("status", "pending")),
     ]);
     const mapped = (tasks.data || []).map(sbRowToTask);
     return {
@@ -460,6 +577,7 @@ function supabaseRepo() {
     capture,
     context,
     listTasks,
+    deleteTask,
     prepareWeeklyReview,
   };
 }
@@ -470,7 +588,7 @@ function send(res, status, body) {
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": responseOrigin(res),
-    "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
+    "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
     "access-control-allow-headers": "content-type,authorization,mcp-protocol-version",
     vary: "Origin",
   });
@@ -480,7 +598,7 @@ function send(res, status, body) {
 function sendEmpty(res, status) {
   res.writeHead(status, {
     "access-control-allow-origin": responseOrigin(res),
-    "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
+    "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
     "access-control-allow-headers": "content-type,authorization,mcp-protocol-version",
     vary: "Origin",
   });
@@ -490,7 +608,7 @@ function sendEmpty(res, status) {
 function corsHeaders(res) {
   return {
     "access-control-allow-origin": responseOrigin(res),
-    "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
+    "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
     "access-control-allow-headers": "content-type,authorization,mcp-protocol-version",
     vary: "Origin",
   };
@@ -539,13 +657,15 @@ function createTask(input, source = "external_api") {
   const task = {
     id: input.id || randomUUID(),
     title: input.title,
-    area: input.area || "work",
-    stream: input.stream || "inbox",
-    project: input.project || "inbox",
+    // Default area consistently with the Supabase repo: stream → work, else personal.
+    area: input.area || (input.stream ? "work" : "personal"),
+    stream: input.stream || null,
+    project: input.project || null,
     status: input.status || "todo",
-    priority: input.priority || "medium",
+    priority: (input.priority || "medium").toLowerCase(),
     owner_id: input.owner_id || "owner",
-    due_date: input.due_date || null,
+    due_date: input.due_date || (input.due_at ? String(input.due_at).slice(0, 10) : null),
+    due_at: input.due_at || null,
     flexibility: input.flexibility || "flexible",
     created_at: now(),
     updated_at: now(),
@@ -555,11 +675,16 @@ function createTask(input, source = "external_api") {
   return task;
 }
 
+const TASK_PATCH_FIELDS = ["title", "description", "status", "priority", "due_date", "due_at", "area", "stream", "project", "flexibility"];
+
 function updateTask(id, input, source = "external_api") {
   const index = store.tasks.findIndex((task) => task.id === id);
   if (index < 0) return null;
   const before = store.tasks[index];
-  const { note, event_type: eventType, ...changes } = input;
+  const { note, event_type: eventType, ...rest } = input;
+  // Whitelist patchable fields — never let owner_id/id/created_at be overwritten.
+  const changes = {};
+  for (const k of TASK_PATCH_FIELDS) if (k in rest) changes[k] = rest[k];
   const task = { ...before, ...changes, id, updated_at: now() };
   store.tasks[index] = task;
   taskEvent(id, eventType || "updated", note || "Task updated", source, { before, after: task });
@@ -624,10 +749,78 @@ function capture(rawMessage, source = "external_api") {
     }, source);
     return { action: "proposal_created", proposal };
   }
-  return {
-    action: "task_created",
-    task: createTask({ title: text.replace(/^(add|create|task:?)\s+/i, "") }, source),
-  };
+  const parsed = parseCapture(text, DEFAULT_TZ_OFFSET_MINUTES);
+  const task = createTask(
+    {
+      title: parsed.title,
+      due_date: parsed.due_at ? String(parsed.due_at).slice(0, 10) : null,
+      due_at: parsed.due_at,
+      priority: parsed.priority,
+      area: parsed.area,
+      stream: parsed.stream,
+      note: `Captured: ${text}`,
+    },
+    source,
+  );
+  return { action: "task_created", task, parsed };
+}
+
+/**
+ * Parse a rough capture string into structured fields. Extracts `Area:`,
+ * `Stream:`, an explicit YYYY-MM-DD or today/tomorrow, an HH:MM am/pm time, and
+ * priority, returning a cleaned title (prefix + parsed clauses removed).
+ */
+function parseCapture(text, offsetMinutes = DEFAULT_TZ_OFFSET_MINUTES) {
+  const raw = String(text || "").trim();
+  let work = raw;
+
+  let area;
+  const areaM = work.match(/\bArea:\s*(work|personal)\b/i);
+  if (areaM) { area = areaM[1].toLowerCase(); work = work.replace(areaM[0], " "); }
+
+  let stream;
+  const streamM = work.match(/\bStream:\s*([A-Za-z0-9 _-]+?)(?=[.,;]|\s+Area:|$)/i);
+  if (streamM) { stream = streamM[1].trim(); work = work.replace(streamM[0], " "); }
+
+  let priority;
+  const prM = work.match(/\b(high|medium|low)\s+priority\b/i) || work.match(/\bpriority:\s*(high|medium|low)\b/i);
+  if (prM) { priority = prM[1][0].toUpperCase() + prM[1].slice(1).toLowerCase(); work = work.replace(prM[0], " "); }
+
+  let dateStr;
+  const isoM = work.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (isoM) dateStr = isoM[1];
+  work = work.replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ");
+  if (!dateStr && /\btomorrow\b/i.test(work)) dateStr = addDaysLocal(todayLocalDate(offsetMinutes), 1);
+  else if (!dateStr && /\btoday\b/i.test(work)) dateStr = todayLocalDate(offsetMinutes);
+  work = work.replace(/\b(tomorrow|today)\b/gi, " ");
+
+  const time = parseTargetTime(work);
+  let due_at = null;
+  if (dateStr) {
+    const d = time ? localDateTimeToUtc(dateStr, time.hour, time.minute, offsetMinutes) : null;
+    due_at = d && !Number.isNaN(d.getTime()) ? d.toISOString() : dueAtFromLocalDate(dateStr, offsetMinutes);
+  }
+
+  let title = work
+    .replace(/\b(?:at|by)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, " ")
+    .replace(/\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b/gi, " ")
+    .replace(/\bIST\b/gi, " ")
+    .replace(/\(\s*\)/g, " ")
+    .replace(/^((?:please\s+)?(?:add|create|capture|task:?|todo:?)\s+)+/i, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/[\s.,;:–-]+$/, "")
+    .trim();
+  if (!title) title = raw;
+
+  return { title, due_at, area, stream, priority };
+}
+
+/** Add `n` days to a YYYY-MM-DD string, returning YYYY-MM-DD. */
+function addDaysLocal(dateStr, n) {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
 }
 
 const objectSchema = (properties, required = []) => ({ type: "object", properties, required });
@@ -639,10 +832,11 @@ const toolDefinitions = [
   ["brain_get_task", "Get a task and its append-only event timeline.", objectSchema({ task_id: string("Task id") }, ["task_id"])],
   ["brain_get_timeline", "Get the audited task timeline.", objectSchema({ task_id: string("Task id") }, ["task_id"])],
   ["brain_get_goals", "List goals, optionally filtered by scope.", objectSchema({ scope: string("Optional work or personal scope") })],
-  ["brain_get_today", "Get open tasks for a date.", objectSchema({ date: string("ISO date") })],
+  ["brain_get_today", "Get tasks due today (or for an explicit ISO date). Defaults to today in the owner's timezone when no date is given.", objectSchema({ date: string("Optional ISO date YYYY-MM-DD; defaults to today") })],
   ["brain_get_week", "Get tasks, goals, and proposals for weekly planning.", objectSchema({ date: string("ISO date within the requested week") })],
-  ["brain_capture", "Capture a rough natural-language update, task, or reschedule request.", objectSchema({ raw_message: string("Natural-language capture") }, ["raw_message"])],
-  ["brain_record_event", "Update a task and append an audited event.", objectSchema({ task_id: string("Task id"), changes: { type: "object" }, note: string("Reason or progress note") }, ["task_id", "changes"])],
+  ["brain_capture", "Capture a rough natural-language task. Parses Area:/Stream:/today|tomorrow|YYYY-MM-DD/HH:MM am-pm/priority and returns the created task plus a `parsed` summary.", objectSchema({ raw_message: string("Natural-language capture") }, ["raw_message"])],
+  ["brain_record_event", "Update a task and append an audited event. `changes` may include: title, description, status, priority, due_at (ISO, preferred), due_date (YYYY-MM-DD), area ('work'|'personal'), stream (name, resolved to a stream), project_id, goal_id. The result lists any fields that couldn't be applied under `warnings`.", objectSchema({ task_id: string("Task id"), changes: { type: "object" }, note: string("Reason or progress note") }, ["task_id", "changes"])],
+  ["brain_delete_task", "Permanently delete a task (hard delete; its events cascade). Use to remove junk/duplicate captures.", objectSchema({ task_id: string("Task id") }, ["task_id"])],
   ["brain_propose_reschedule", "Create an approval-required scheduling proposal.", objectSchema({ reason: string("Why the plan should change"), changes: { type: "array", items: { type: "string" } } }, ["reason", "changes"])],
   ["brain_approve_proposal", "Approve or reject a pending proposal.", objectSchema({ proposal_id: string("Proposal id"), decision: { type: "string", enum: ["approved", "rejected"] } }, ["proposal_id", "decision"])],
   ["brain_prepare_weekly_review", "Summarize the current planning week.", objectSchema({ date: string("ISO date within the requested week") })],
@@ -662,7 +856,18 @@ function readResource(uri) {
   return rows.find((item) => item.id === id || item.period === id) || null;
 }
 
+/** Minimal required-arg validation against the declared tool schemas. */
+function validateToolArgs(name, args) {
+  const def = toolDefinitions.find((t) => t.name === name);
+  if (!def) throw new Error(`Unknown MCP tool: ${name}`);
+  for (const key of def.inputSchema.required || []) {
+    const v = args?.[key];
+    if (v === undefined || v === null || v === "") throw new Error(`${name}: missing required argument "${key}"`);
+  }
+}
+
 async function callTool(name, args = {}) {
+  validateToolArgs(name, args);
   if (name === "brain_context") return repo.context(args.query || "", args.depth);
   if (name === "brain_search") return repo.searchTasks(args.query || "");
   if (name === "brain_get_project") return repo.getProject(args.project_id);
@@ -673,6 +878,11 @@ async function callTool(name, args = {}) {
   if (name === "brain_get_week") return repo.getWeek(args.date);
   if (name === "brain_capture") return repo.capture(args.raw_message || "", "mcp");
   if (name === "brain_record_event") return repo.updateTask(args.task_id, args.changes || {}, args.note, "mcp");
+  if (name === "brain_delete_task") {
+    const result = await repo.deleteTask(args.task_id);
+    if (!result) throw new Error(`brain_delete_task: task "${args.task_id}" not found`);
+    return result;
+  }
   if (name === "brain_propose_reschedule") return repo.createProposal(args, "mcp");
   if (name === "brain_approve_proposal") return repo.decideProposal(args.proposal_id, args.decision);
   if (name === "brain_prepare_weekly_review") return repo.prepareWeeklyReview(args.date);
@@ -1317,6 +1527,23 @@ function uiMessagesToChatTurns(messages) {
 }
 
 
+/** Split a reply into word-sized chunks so the client renders it progressively. */
+function replyChunks(text) {
+  return String(text || "").match(/\S+\s*/g) ?? [String(text || "")];
+}
+
+/**
+ * Emit one client-rendered draft as a synthesized AI-SDK tool part. Nothing runs
+ * server-side — the owner confirms each card in the PWA. Using tool parts means
+ * the existing makeAssistantToolUI cards render these regardless of whether the
+ * model provider supports native function calling.
+ */
+function writeDraftTool(writer, toolName, input) {
+  const toolCallId = randomUUID();
+  writer.write({ type: "tool-input-available", toolCallId, toolName, input });
+  writer.write({ type: "tool-output-available", toolCallId, output: input });
+}
+
 async function aiSdkRoute(req, res) {
   if (!authorized(req)) return send(res, 401, { error: "Unauthorized" });
   try {
@@ -1325,29 +1552,25 @@ async function aiSdkRoute(req, res) {
     const stream = createUIMessageStream({
       originalMessages: uiMessages,
       async execute({ writer }) {
-        const messages = toAnthropicMessages(uiMessagesToChatTurns(uiMessages));
-        if (!messages.length) throw new Error("No message to respond to.");
-        const model = getChatModel();
-        if (!model) throw new AiUnavailableError("AI unavailable");
-        const latest = messages[messages.length - 1]?.content || "";
-        const result = streamText({
-          model,
-          system: buildChatSystem(body.context, buildChatHints(latest, body.context)),
-          messages,
-          tools: CHAT_TOOLS,
+        // Drive the draft cards from the reliable forced/JSON extraction so they
+        // appear on EVERY provider — including OpenClaw gateways that don't do
+        // native function calling. handleAiChat returns { reply, drafts }; we
+        // stream the reply text and synthesize a tool part per draft, which the
+        // client's makeAssistantToolUI cards render.
+        const { reply, drafts } = await handleAiChat({
+          messages: uiMessagesToChatTurns(uiMessages),
+          context: body.context,
         });
-        // Streams text deltas AND draft tool calls to the client as they generate.
-        writer.merge(
-          result.toUIMessageStream({
-            sendStart: false,
-            onError: (error) =>
-              error instanceof AiUnavailableError
-                ? "AI unavailable. Configure OpenClaw Gateway or ANTHROPIC_API_KEY on the Brain server."
-                : error instanceof Error
-                  ? error.message
-                  : "AI request failed.",
-          }),
-        );
+        writer.write({ type: "start" });
+        const textId = randomUUID();
+        writer.write({ type: "text-start", id: textId });
+        for (const chunk of replyChunks(reply)) writer.write({ type: "text-delta", id: textId, delta: chunk });
+        writer.write({ type: "text-end", id: textId });
+        for (const d of drafts.tasks ?? []) writeDraftTool(writer, "create_task_draft", d);
+        for (const d of drafts.taskUpdates ?? []) writeDraftTool(writer, "update_task_draft", d);
+        for (const d of drafts.workouts ?? []) writeDraftTool(writer, "log_workout_draft", d);
+        for (const d of drafts.reschedules ?? []) writeDraftTool(writer, "propose_reschedule", d);
+        writer.write({ type: "finish" });
       },
       onError(error) {
         if (error instanceof AiUnavailableError) return "AI unavailable. Configure OpenClaw Gateway or ANTHROPIC_API_KEY on the Brain server.";
@@ -1537,7 +1760,7 @@ async function handleMcp(body) {
   return mcpError(body.id, -32601, "Method not found");
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   if (req.method === "OPTIONS") return sendEmpty(res, 204);
   const url = new URL(req.url || "/", `http://${req.headers.host}`);
   try {
@@ -1580,6 +1803,10 @@ createServer(async (req, res) => {
       const task = await repo.updateTask(taskMatch[1], body, body.note, "external_api");
       return task ? send(res, 200, { task }) : send(res, 404, { error: "Task not found" });
     }
+    if (req.method === "DELETE" && taskMatch) {
+      const result = await repo.deleteTask(taskMatch[1]);
+      return result ? send(res, 200, result) : send(res, 404, { error: "Task not found" });
+    }
     const proposalMatch = url.pathname.match(/^\/api\/proposals\/([^/]+)\/decision$/);
     if (req.method === "POST" && proposalMatch) {
       const body = await json(req);
@@ -1595,7 +1822,26 @@ createServer(async (req, res) => {
   } catch (error) {
     return send(res, 500, { error: error instanceof Error ? error.message : "Unknown error" });
   }
-}).listen(port, host, () => {
+});
+
+// --- lifecycle hardening (#1): bound requests, handle socket errors, shut down cleanly ---
+server.requestTimeout = 30_000; // whole-request cap; also bounds the json() body read
+server.headersTimeout = 20_000;
+server.keepAliveTimeout = 61_000;
+server.on("clientError", (err, socket) => {
+  if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+});
+server.on("error", (err) => console.error("Brain server error:", err));
+
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.on(signal, () => {
+    console.log(`${signal} received — closing Brain API.`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 10_000).unref(); // force-exit if connections linger
+  });
+}
+
+server.listen(port, host, () => {
   console.log(`Orbit Brain API listening on http://${host}:${port}`);
   console.log(`MCP endpoint: http://${host}:${port}/mcp`);
   console.log(
