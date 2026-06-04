@@ -1,4 +1,5 @@
 import { CalendarClock, Target } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -21,7 +22,8 @@ export function GoalCard({ goal }: { goal: Goal }) {
   const metricLabel = goal.metric ? ` ${goal.metric}` : "";
 
   return (
-    <Card className="flex flex-col">
+    <Link to={`/goals/${goal.id}`} className="block focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 rounded-2xl">
+    <Card className="flex flex-col transition-shadow hover:shadow-md">
       <CardContent className="flex flex-1 flex-col gap-3 p-4">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-start gap-2">
@@ -60,5 +62,6 @@ export function GoalCard({ goal }: { goal: Goal }) {
         )}
       </CardContent>
     </Card>
+    </Link>
   );
 }

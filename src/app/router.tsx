@@ -17,6 +17,9 @@ const PersonalPage = lazy(() =>
   import("@/features/personal/PersonalPage").then((m) => ({ default: m.PersonalPage })),
 );
 const GoalsPage = lazy(() => import("@/features/goals/GoalsPage").then((m) => ({ default: m.GoalsPage })));
+const GoalDetail = lazy(() =>
+  import("@/features/goals/GoalDetail").then((m) => ({ default: m.GoalDetail })),
+);
 const BacklogPage = lazy(() =>
   import("@/features/backlog/BacklogPage").then((m) => ({ default: m.BacklogPage })),
 );
@@ -43,6 +46,7 @@ export const router = createBrowserRouter([
       { path: "personal/:streamId", element: lazyPage(<StreamDetail area="personal" />) },
       { path: "personal/:streamId/:projectId", element: lazyPage(<ProjectDetail area="personal" />) },
       { path: "goals", element: lazyPage(<GoalsPage />) },
+      { path: "goals/:goalId", element: lazyPage(<GoalDetail />) },
       { path: "backlog", element: lazyPage(<BacklogPage />) },
       { path: "people", element: lazyPage(<PeoplePage />) },
       { path: "reviews", element: lazyPage(<ReviewsPage />) },
