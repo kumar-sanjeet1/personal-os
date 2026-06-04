@@ -6,6 +6,12 @@ import { HomePage } from "@/features/home/HomePage";
 import { TaskListSkeleton } from "@/components/shared/TaskCardSkeleton";
 
 // Home loads eagerly (first paint); the rest are code-split per route.
+const StreamDetail = lazy(() =>
+  import("@/features/area/StreamDetail").then((m) => ({ default: m.StreamDetail })),
+);
+const ProjectDetail = lazy(() =>
+  import("@/features/area/ProjectDetail").then((m) => ({ default: m.ProjectDetail })),
+);
 const WorkPage = lazy(() => import("@/features/work/WorkPage").then((m) => ({ default: m.WorkPage })));
 const PersonalPage = lazy(() =>
   import("@/features/personal/PersonalPage").then((m) => ({ default: m.PersonalPage })),
@@ -31,7 +37,11 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <HomePage /> },
       { path: "work", element: lazyPage(<WorkPage />) },
+      { path: "work/:streamId", element: lazyPage(<StreamDetail area="work" />) },
+      { path: "work/:streamId/:projectId", element: lazyPage(<ProjectDetail area="work" />) },
       { path: "personal", element: lazyPage(<PersonalPage />) },
+      { path: "personal/:streamId", element: lazyPage(<StreamDetail area="personal" />) },
+      { path: "personal/:streamId/:projectId", element: lazyPage(<ProjectDetail area="personal" />) },
       { path: "goals", element: lazyPage(<GoalsPage />) },
       { path: "backlog", element: lazyPage(<BacklogPage />) },
       { path: "people", element: lazyPage(<PeoplePage />) },
