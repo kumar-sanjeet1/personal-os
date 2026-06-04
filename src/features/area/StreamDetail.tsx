@@ -11,6 +11,9 @@ import { TaskCard } from "@/components/shared/TaskCard";
 import { TaskListSkeleton } from "@/components/shared/TaskCardSkeleton";
 import { ProjectTile } from "@/features/area/ProjectTile";
 import { GoalProgressRow } from "@/features/area/GoalProgressRow";
+import { GymTab } from "@/features/personal/GymTab";
+import { HabitsTab } from "@/features/personal/HabitsTab";
+import { LearningsTab } from "@/features/personal/LearningsTab";
 
 const OPEN_STATUSES = ["todo", "progress", "blocked"] as const;
 
@@ -128,6 +131,26 @@ export function StreamDetail({ area }: { area: "work" | "personal" }) {
             ))}
           </div>
         </div>
+      )}
+
+      {/* Personal tracker sections — re-homed from tab components */}
+      {area === "personal" && stream?.name === "Health & Fitness" && (
+        <section>
+          <SectionHeader title="Workout" />
+          <GymTab />
+        </section>
+      )}
+      {area === "personal" && stream?.name === "Mindset & Habits" && (
+        <section>
+          <SectionHeader title="Habits" />
+          <HabitsTab />
+        </section>
+      )}
+      {area === "personal" && stream?.name === "Learning" && (
+        <section>
+          <SectionHeader title="Learnings" />
+          <LearningsTab />
+        </section>
       )}
     </div>
   );
