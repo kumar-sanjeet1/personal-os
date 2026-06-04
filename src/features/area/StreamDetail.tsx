@@ -1,0 +1,134 @@
+import { Link, useParams } from "react-router-dom";
+
+import { useStreams } from "@/hooks/useStreams";
+import { useProjects } from "@/hooks/useProjects";
+import { useTasks } from "@/hooks/useTasks";
+import { useGoals, useStreamGoals } from "@/hooks/useGoals";
+import { streamAccent } from "@/lib/tokens";
+import { EmptyState } from "@/components/shared/EmptyState";
+import { SectionHeader } from "@/components/shared/SectionHeader";
+import { TaskCard } from "@/components/shared/TaskCard";
+import { TaskListSkeleton } from "@/components/shared/TaskCardSkeleton";
+import { ProjectTile } from "@/features/area/ProjectTile";
+import { GoalProgressRow } from "@/features/area/GoalProgressRow";
+
+const OPEN_STATUSES = ["todo", "progress", "blocked"] as const;
+
+export function StreamDetail({ area }: { area: "work" | "personal" }) {
+  const { streamId } = useParams();
+  const base = area === "work" ? "/work" : "/personal";
+
+  const { data: streams, isLoading: streamsLoading } = useStreams({ areaKind: area });
+  const { data: projects } = useProjects(streamId);
+  const { data: tasks } = useTasks({ streamId, status: [...OPEN_STATUSES] });
+  const { data: streamGoals } = useStreamGoals(streamId!);
+  const { data: allGoals } = useGoals();
+
+  if (streamsLoading) return <TaskListSkeleton count={4} />;
+
+  const stream = streams?.find((s) => s.id === streamId);
+
+  if (!stream) {
+    return (
+      <EmptyState
+        title="Stream not found"
+        hint="This stream doesn't exist or you don't have access."
+        action={
+          <Link to={base} className="text-sm text-orbit-primary hover:underline">
+            ← {area === "work" ? "Work" : "Personal"}
+          </Link>
+        }
+      />
+    );
+  }
+
+  // Compute active task count per project
+  function projectActiveCount(projectId: string): number {
+    return (
+      tasks?.filter(
+        (t) =>
+          t.projectId === projectId &&
+          (OPEN_STATUSES as readonly string[]).includes(t.status),
+      ).length ?? 0
+    );
+  }
+
+  // Compute mean goal progress per project
+  function projectProgress(projectId: string): number {
+    const projectGoals = (allGoals ?? []).filter((g) => g.projectId === projectId);
+    if (projectGoals.length === 0) return 0;
+    const mean = projectGoals.reduce((sum, g) => sum + g.progress, 0) / projectGoals.length;
+    return Math.round(mean);
+  }
+
+  // Stream-level goals: goals that belong to this stream but not a specific project
+  const streamLevelGoals = (streamGoals ?? []).filter((g) => g.projectId == null);
+
+  // Stream-level tasks: open tasks in this stream with no project
+  const streamLevelTasks = (tasks ?? []).filter(
+    (t) =>
+      t.projectId == null &&
+      (OPEN_STATUSES as readonly string[]).includes(t.status),
+  );
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+      {/* Header */}
+      <div className="flex items-center gap-3">
+        <Link
+          to={base}
+          className="text-sm text-muted-foreground hover:text-foreground transition-colors"
+        >
+          ← {area === "work" ? "Work" : "Personal"}
+        </Link>
+        <h1 className={`text-xl font-semibold tracking-tight ${streamAccent(stream.name)}`}>
+          {stream.name}
+        </h1>
+      </div>
+
+      {/* Projects section */}
+      <div>
+        <SectionHeader title="Projects" />
+        {projects && projects.length > 0 ? (
+          <div className="grid grid-cols-2 gap-3">
+            {projects.map((project) => (
+              <ProjectTile
+                key={project.id}
+                project={project}
+                activeCount={projectActiveCount(project.id)}
+                progress={projectProgress(project.id)}
+                to={`${base}/${streamId}/${project.id}`}
+              />
+            ))}
+          </div>
+        ) : (
+          <EmptyState title="No projects yet" />
+        )}
+      </div>
+
+      {/* Stream-level goals section */}
+      {streamLevelGoals.length > 0 && (
+        <div>
+          <SectionHeader title="Stream Goals" />
+          <div className="space-y-3">
+            {streamLevelGoals.map((goal) => (
+              <GoalProgressRow key={goal.id} goal={goal} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Stream-level tasks section */}
+      {streamLevelTasks.length > 0 && (
+        <div>
+          <SectionHeader title="Stream Tasks" />
+          <div className="space-y-2.5">
+            {streamLevelTasks.map((task) => (
+              <TaskCard key={task.id} task={task} />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
