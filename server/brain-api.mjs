@@ -130,7 +130,7 @@ async function getOwnerId() {
   return cachedOwnerId;
 }
 
-const SB_TASK_SELECT = "*, stream:streams(id,name), project:projects(id,name), goal:goals(id,title)";
+const SB_TASK_SELECT = "*, stream:streams(id,name,area:areas(kind)), project:projects(id,name), goal:goals(id,title)";
 
 function sbRowToTask(row) {
   if (!row) return null;
@@ -148,7 +148,14 @@ function sbRowToTask(row) {
     project: row.project?.name ?? null,
     stream: row.stream?.name ?? null,
     goal: row.goal?.title ?? null,
-    area: row.stream_id ? "work" : "personal",
+    area:
+      row.stream?.area?.kind === "personal"
+        ? "personal"
+        : row.stream?.area?.kind === "work"
+          ? "work"
+          : row.stream_id
+            ? "work"
+            : "personal",
     flexibility: row.flexibility ?? "flexible",
     created_at: row.created_at,
     updated_at: row.updated_at,
