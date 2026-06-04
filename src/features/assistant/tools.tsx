@@ -1,5 +1,5 @@
 import { makeAssistantToolUI } from "@assistant-ui/react";
-import { Sparkles } from "lucide-react";
+import { CalendarClock, Dumbbell, FilePenLine, ListPlus, type LucideIcon } from "lucide-react";
 
 import type {
   RescheduleDraft,
@@ -7,6 +7,8 @@ import type {
   TaskUpdateDraft,
   WorkoutDraft,
 } from "@/types/assistant";
+import { cn } from "@/lib/utils";
+import { DRAFT_ACCENTS, type DraftAccent } from "@/features/assistant/DraftCard";
 import { TaskDraftCard } from "@/features/assistant/TaskDraftCard";
 import { TaskUpdateDraftCard } from "@/features/assistant/TaskUpdateDraftCard";
 import { WorkoutDraftCard } from "@/features/assistant/WorkoutDraftCard";
@@ -15,20 +17,29 @@ import { RescheduleDraftCard } from "@/features/assistant/RescheduleDraftCard";
 /**
  * Draft cards are rendered as assistant-ui generative UI: the Brain streams a
  * tool call per draft, and these components map each tool to its existing card.
- * The card's confirm logic (useCreateTask / useLogWorkout / useCreateProposal /
- * task-action hooks) is unchanged — only the draft source moved from a
- * `data-drafts` message part to the tool's streamed args.
+ * Card confirm logic (useCreateTask / useLogWorkout / useCreateProposal /
+ * task-action hooks) is unchanged — only the draft source is the streamed args.
  *
- * Render the card only once the tool input is fully streamed: the server's tool
- * `execute` echoes the validated args back as `result`, so a present result (or
- * a "complete" status) is our readiness signal. This avoids the card's form
- * state initializing from partial, mid-stream args.
+ * Render the real card only once the tool input is fully streamed (the server's
+ * tool `execute` echoes the validated args back as `result`), so the card's state
+ * never initializes from partial, mid-stream args. Until then show a themed
+ * skeleton matching the action's accent so the action type reads immediately.
  */
-function DraftPending({ label }: { label: string }) {
+function DraftSkeleton({ accent, icon: Icon, label }: { accent: DraftAccent; icon: LucideIcon; label: string }) {
+  const theme = DRAFT_ACCENTS[accent];
   return (
-    <div className="flex items-center gap-2 rounded-2xl border border-dashed bg-card/60 px-3.5 py-3 text-xs text-muted-foreground">
-      <Sparkles className="h-3.5 w-3.5 animate-pulse text-orbit-primary" aria-hidden />
-      {label}
+    <div className={cn("animate-slide-up overflow-hidden rounded-2xl border border-l-2 bg-card shadow-card", theme.edge)}>
+      <div className={cn("flex items-center gap-2 px-3 py-2", theme.band)}>
+        <span className={cn("flex h-6 w-6 items-center justify-center rounded-lg", theme.iconChip)}>
+          <Icon className="h-3.5 w-3.5 animate-pulse" aria-hidden />
+        </span>
+        <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">{label}</span>
+      </div>
+      <div className="space-y-2 p-3">
+        <div className="h-3.5 w-2/3 animate-pulse rounded bg-muted" />
+        <div className="h-3 w-full animate-pulse rounded bg-muted/70" />
+        <div className="h-3 w-1/3 animate-pulse rounded bg-muted/70" />
+      </div>
     </div>
   );
 }
@@ -43,7 +54,7 @@ export const CreateTaskDraftToolUI = makeAssistantToolUI<TaskDraft, TaskDraft>({
     isReady(result, status) ? (
       <TaskDraftCard draft={(result ?? args) as TaskDraft} />
     ) : (
-      <DraftPending label="Preparing task draft…" />
+      <DraftSkeleton accent="blue" icon={ListPlus} label="New task" />
     ),
 });
 
@@ -53,7 +64,7 @@ export const UpdateTaskDraftToolUI = makeAssistantToolUI<TaskUpdateDraft, TaskUp
     isReady(result, status) ? (
       <TaskUpdateDraftCard draft={(result ?? args) as TaskUpdateDraft} />
     ) : (
-      <DraftPending label="Preparing task update…" />
+      <DraftSkeleton accent="blue" icon={FilePenLine} label="Task update" />
     ),
 });
 
@@ -63,7 +74,7 @@ export const LogWorkoutDraftToolUI = makeAssistantToolUI<WorkoutDraft, WorkoutDr
     isReady(result, status) ? (
       <WorkoutDraftCard draft={(result ?? args) as WorkoutDraft} />
     ) : (
-      <DraftPending label="Parsing your workout…" />
+      <DraftSkeleton accent="teal" icon={Dumbbell} label="Workout" />
     ),
 });
 
@@ -73,7 +84,7 @@ export const ProposeRescheduleToolUI = makeAssistantToolUI<RescheduleDraft, Resc
     isReady(result, status) ? (
       <RescheduleDraftCard draft={(result ?? args) as RescheduleDraft} />
     ) : (
-      <DraftPending label="Drafting a reschedule…" />
+      <DraftSkeleton accent="amber" icon={CalendarClock} label="Reschedule plan" />
     ),
 });
 

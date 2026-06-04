@@ -1,13 +1,14 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Check, Dumbbell, X } from "lucide-react";
 import { toast } from "sonner";
 
 import type { WorkoutDraft } from "@/types/assistant";
 import type { WorkoutPayload } from "@/types/forms";
 import { useLogWorkout } from "@/hooks/useWorkouts";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import { DraftShell, ResolvedState } from "@/features/assistant/DraftShell";
+import { useUiStore } from "@/store/uiStore";
+import { Badge } from "@/components/ui/badge";
+import { DraftCard, ResolvedCard } from "@/features/assistant/DraftCard";
 
 /** "35 kg × 8, 8, 6" when one weight, else per-set "35×8  37.5×6". */
 function setsLabel(sets: WorkoutDraft["entries"][number]["sets"]): string {
@@ -19,10 +20,12 @@ function setsLabel(sets: WorkoutDraft["entries"][number]["sets"]): string {
 
 export function WorkoutDraftCard({ draft }: { draft: WorkoutDraft }) {
   const log = useLogWorkout();
+  const navigate = useNavigate();
+  const closeAssistant = useUiStore((s) => s.closeAssistant);
   const [state, setState] = useState<"draft" | "committed" | "dismissed">("draft");
-  const [category, setCategory] = useState(draft.category ?? "");
 
   const entries = draft.entries.filter((e) => e.exerciseName.trim() && e.sets.length > 0);
+  const totalSets = entries.reduce((n, e) => n + e.sets.length, 0);
 
   async function confirm() {
     if (entries.length === 0) {
@@ -31,7 +34,7 @@ export function WorkoutDraftCard({ draft }: { draft: WorkoutDraft }) {
     }
     const payload: WorkoutPayload = {
       date: draft.date ?? undefined,
-      category: category.trim() || null,
+      category: draft.category?.trim() || null,
       notes: draft.notes ?? null,
       entries: entries.map((e) => ({
         exerciseName: e.exerciseName.trim(),
@@ -48,17 +51,47 @@ export function WorkoutDraftCard({ draft }: { draft: WorkoutDraft }) {
     }
   }
 
-  if (state === "committed") return <ResolvedState icon={Check} tone="done" label="Workout logged" />;
-  if (state === "dismissed") return <ResolvedState icon={X} tone="muted" label="Workout draft discarded" />;
+  function open() {
+    closeAssistant();
+    navigate("/personal");
+  }
+
+  if (state === "committed") {
+    return (
+      <ResolvedCard
+        icon={Check}
+        tone="done"
+        accent="teal"
+        label={`Workout logged · ${entries.length} exercise${entries.length === 1 ? "" : "s"}`}
+        onOpen={open}
+        openLabel="View in Gym"
+      />
+    );
+  }
+  if (state === "dismissed") {
+    return <ResolvedCard icon={X} tone="muted" label="Workout draft discarded" />;
+  }
 
   return (
-    <DraftShell icon={Dumbbell} eyebrow="Workout draft">
-      <Input
-        value={category}
-        onChange={(e) => setCategory(e.target.value)}
-        placeholder="Session (e.g. Push, Legs)"
-        className="text-sm"
-      />
+    <DraftCard
+      accent="teal"
+      icon={Dumbbell}
+      label="Workout"
+      headerMeta={
+        <span className="text-[10px] font-medium text-teal-700">
+          {entries.length} ex · {totalSets} sets
+        </span>
+      }
+      onDiscard={() => setState("dismissed")}
+      onConfirm={confirm}
+      confirmLabel="Confirm & log"
+      pending={log.isPending}
+    >
+      {draft.category && (
+        <Badge variant="neutral" className="bg-teal-50 text-teal-700">
+          {draft.category}
+        </Badge>
+      )}
       <div className="space-y-1.5">
         {entries.map((e, i) => (
           <div key={i} className="flex items-baseline justify-between gap-3 text-sm">
@@ -68,20 +101,11 @@ export function WorkoutDraftCard({ draft }: { draft: WorkoutDraft }) {
                 <span className="ml-1.5 text-xs font-normal text-muted-foreground">{e.muscleGroup}</span>
               )}
             </span>
-            <span className="shrink-0 text-xs text-muted-foreground">{setsLabel(e.sets)}</span>
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{setsLabel(e.sets)}</span>
           </div>
         ))}
       </div>
       {draft.notes && <p className="text-xs italic text-muted-foreground">{draft.notes}</p>}
-
-      <div className="flex gap-2 pt-1">
-        <Button variant="ghost" size="sm" onClick={() => setState("dismissed")} disabled={log.isPending}>
-          Discard
-        </Button>
-        <Button size="sm" className="flex-1" onClick={confirm} disabled={log.isPending}>
-          {log.isPending ? "Logging…" : "Confirm & log"}
-        </Button>
-      </div>
-    </DraftShell>
+    </DraftCard>
   );
 }

@@ -17,6 +17,7 @@ import { useUiStore } from "@/store/uiStore";
 import { useCreateTask } from "@/hooks/useTasks";
 import { brainApiUrl, brainAuthHeaders, brainConfigured } from "@/lib/brain";
 import { useBrainContext } from "@/features/assistant/useBrainContext";
+import { useKeyboardInset } from "@/features/assistant/useKeyboardInset";
 import { Thread } from "@/features/assistant/Thread";
 import { BrainToolUIs } from "@/features/assistant/tools";
 
@@ -99,6 +100,8 @@ export function AssistantChat() {
   const openCount = context.taskSummary?.open ?? 0;
   const todayCount = context.taskSummary?.dueToday ?? 0;
   const offline = !brainConfigured || chat.status === "error";
+  // Lift the whole drawer above the on-screen keyboard (mobile). 0 on desktop.
+  const keyboardInset = useKeyboardInset();
 
   useEffect(() => {
     persistChatMessages(chat.messages);
@@ -111,7 +114,12 @@ export function AssistantChat() {
 
   return (
     <Sheet open={open} onOpenChange={(next) => !next && close()}>
-      <SheetContent side="right" className="flex w-full flex-col p-0 sm:max-w-md" hideClose>
+      <SheetContent
+        side="right"
+        className="flex w-full flex-col p-0 sm:max-w-md"
+        style={keyboardInset ? { paddingBottom: keyboardInset } : undefined}
+        hideClose
+      >
         <div className="flex items-center justify-between gap-2 border-b px-5 py-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">

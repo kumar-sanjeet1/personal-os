@@ -1,20 +1,34 @@
 import { useState } from "react";
-import { Check, FilePenLine, X } from "lucide-react";
+import {
+  Ban,
+  CalendarClock,
+  Check,
+  CheckCircle2,
+  MessageSquarePlus,
+  SkipForward,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import type { TaskUpdateDraft } from "@/types/assistant";
 import { useAddTaskNote, useBlockTask, useCompleteTask, useRescheduleTask, useSkipTask } from "@/hooks/useTasks";
-import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/components/ui/button";
+import { useUiStore } from "@/store/uiStore";
 import { Badge } from "@/components/ui/badge";
-import { DraftShell, ResolvedState } from "@/features/assistant/DraftShell";
+import { formatDue, formatTime } from "@/lib/dateUtils";
+import { DraftCard, ResolvedCard, type DraftAccent } from "@/features/assistant/DraftCard";
 
-const ACTION_LABEL: Record<TaskUpdateDraft["action"], string> = {
-  add_note: "Add note",
-  complete: "Mark complete",
-  block: "Mark blocked",
-  skip: "Skip task",
-  reschedule: "Change time",
+type Action = TaskUpdateDraft["action"];
+
+const ACTION_THEME: Record<
+  Action,
+  { accent: DraftAccent; icon: LucideIcon; label: string; confirmLabel: string; pastTense: string }
+> = {
+  complete: { accent: "green", icon: CheckCircle2, label: "Mark complete", confirmLabel: "Confirm complete", pastTense: "Completed" },
+  block: { accent: "red", icon: Ban, label: "Mark blocked", confirmLabel: "Confirm block", pastTense: "Blocked" },
+  skip: { accent: "slate", icon: SkipForward, label: "Skip task", confirmLabel: "Confirm skip", pastTense: "Skipped" },
+  reschedule: { accent: "violet", icon: CalendarClock, label: "Reschedule", confirmLabel: "Confirm new time", pastTense: "Rescheduled" },
+  add_note: { accent: "blue", icon: MessageSquarePlus, label: "Add note", confirmLabel: "Add note", pastTense: "Noted" },
 };
 
 export function TaskUpdateDraftCard({ draft }: { draft: TaskUpdateDraft }) {
@@ -23,29 +37,30 @@ export function TaskUpdateDraftCard({ draft }: { draft: TaskUpdateDraft }) {
   const block = useBlockTask();
   const skip = useSkipTask();
   const reschedule = useRescheduleTask();
+  const openTask = useUiStore((s) => s.openTask);
+  const closeAssistant = useUiStore((s) => s.closeAssistant);
   const [state, setState] = useState<"draft" | "committed" | "dismissed">("draft");
-  const [note, setNote] = useState(draft.note ?? "");
 
-  const pending = addNote.isPending || complete.isPending || block.isPending || skip.isPending || reschedule.isPending;
+  const theme = ACTION_THEME[draft.action];
+  const note = draft.note?.trim() ?? "";
+  const pending =
+    addNote.isPending || complete.isPending || block.isPending || skip.isPending || reschedule.isPending;
+  const missingNote = draft.action === "add_note" && !note;
+  const missingTime = draft.action === "reschedule" && !draft.dueAt;
 
   async function confirm() {
-    const cleanNote = note.trim();
-    if (draft.action === "add_note" && !cleanNote) {
-      toast.error("Add a note before confirming.");
-      return;
-    }
-    if (draft.action === "reschedule" && !draft.dueAt) {
+    if (missingNote) return;
+    if (missingTime) {
       toast.error("I need a target time before rescheduling.");
       return;
     }
-
     try {
-      if (draft.action === "add_note") await addNote.mutateAsync({ id: draft.taskId, note: cleanNote });
-      if (draft.action === "complete") await complete.mutateAsync({ id: draft.taskId, note: cleanNote || undefined });
-      if (draft.action === "block") await block.mutateAsync({ id: draft.taskId, note: cleanNote || undefined });
-      if (draft.action === "skip") await skip.mutateAsync({ id: draft.taskId, note: cleanNote || undefined });
+      if (draft.action === "add_note") await addNote.mutateAsync({ id: draft.taskId, note });
+      if (draft.action === "complete") await complete.mutateAsync({ id: draft.taskId, note: note || undefined });
+      if (draft.action === "block") await block.mutateAsync({ id: draft.taskId, note: note || undefined });
+      if (draft.action === "skip") await skip.mutateAsync({ id: draft.taskId, note: note || undefined });
       if (draft.action === "reschedule") {
-        await reschedule.mutateAsync({ id: draft.taskId, dueAt: draft.dueAt as string, note: cleanNote || undefined });
+        await reschedule.mutateAsync({ id: draft.taskId, dueAt: draft.dueAt as string, note: note || undefined });
       }
       setState("committed");
       toast.success("Task updated.");
@@ -54,46 +69,55 @@ export function TaskUpdateDraftCard({ draft }: { draft: TaskUpdateDraft }) {
     }
   }
 
-  if (state === "committed") return <ResolvedState icon={Check} tone="done" label={`Updated "${draft.taskTitle}"`} />;
-  if (state === "dismissed") return <ResolvedState icon={X} tone="muted" label="Task update discarded" />;
+  function open() {
+    closeAssistant();
+    openTask(draft.taskId);
+  }
+
+  if (state === "committed") {
+    return (
+      <ResolvedCard
+        icon={Check}
+        tone="done"
+        accent={theme.accent}
+        label={`${theme.pastTense}: ${draft.taskTitle}`}
+        onOpen={open}
+      />
+    );
+  }
+  if (state === "dismissed") {
+    return <ResolvedCard icon={X} tone="muted" label="Task update discarded" />;
+  }
 
   return (
-    <DraftShell icon={FilePenLine} eyebrow="Task update draft">
-      <div className="space-y-1">
-        <div className="text-sm font-medium text-foreground">{draft.taskTitle}</div>
-        <div className="flex flex-wrap gap-1.5">
-          <Badge variant="neutral">{ACTION_LABEL[draft.action]}</Badge>
-          {draft.dueAt && <Badge variant="success">{formatDateTime(draft.dueAt)}</Badge>}
-          {draft.rationale && <Badge variant="warning">{draft.rationale}</Badge>}
-        </div>
-      </div>
+    <DraftCard
+      accent={theme.accent}
+      icon={theme.icon}
+      label={theme.label}
+      onDiscard={() => setState("dismissed")}
+      onConfirm={confirm}
+      confirmLabel={theme.confirmLabel}
+      pending={pending}
+      disabled={missingNote}
+    >
+      <div className="space-y-2">
+        <div className="text-sm font-semibold text-foreground">{draft.taskTitle}</div>
 
-      <Textarea
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        placeholder="Reason, note, or progress update..."
-        className="min-h-[64px] text-sm"
-      />
+        {draft.action === "reschedule" && draft.dueAt && (
+          <div className="flex items-center gap-1.5 text-xs font-medium text-violet-700">
+            <CalendarClock className="h-3.5 w-3.5" aria-hidden />
+            {formatDue(draft.dueAt)} · {formatTime(draft.dueAt)}
+          </div>
+        )}
 
-      <div className="flex gap-2 pt-1">
-        <Button variant="ghost" size="sm" onClick={() => setState("dismissed")} disabled={pending}>
-          Discard
-        </Button>
-        <Button size="sm" className="flex-1" onClick={confirm} disabled={pending}>
-          {pending ? "Updating..." : "Confirm update"}
-        </Button>
+        {note ? (
+          <p className="rounded-lg bg-muted/60 px-2.5 py-1.5 text-xs text-foreground">{note}</p>
+        ) : missingNote ? (
+          <p className="text-xs italic text-muted-foreground">No note provided — discard or ask me to add one.</p>
+        ) : null}
+
+        {draft.rationale && <Badge variant="warning">{draft.rationale}</Badge>}
       </div>
-    </DraftShell>
+    </DraftCard>
   );
-}
-
-function formatDateTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "New time set";
-  return date.toLocaleString(undefined, {
-    weekday: "short",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  });
 }
