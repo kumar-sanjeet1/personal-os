@@ -172,6 +172,15 @@ export type WorkoutSession = {
 /** A single set's load, used for last-time display and the progression rule. */
 export type SetLoad = { weightKg: number; reps: number };
 
+export interface ProjectActivityItem {
+  id: string;
+  taskId: string;
+  taskTitle: string;
+  eventType: string;
+  note: string | null;
+  createdAt: string;
+}
+
 /**
  * Per-exercise rollup powering the Gym tab: the most recent session's sets plus
  * a top-weight history for the sparkline. The suggestion is derived (never stored)
