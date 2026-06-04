@@ -227,6 +227,16 @@ function memoryRepo() {
         pending_proposals: store.proposals.filter((p) => p.status === "pending"),
       };
     },
+    async getGoalPlan(goalId) {
+      // memory-prototype: no plan storage, return null
+      return null;
+    },
+    async upsertGoalPlan(goalId, content, note, source) {
+      // memory-prototype: no plan storage, verify goal exists and return a stub
+      const goal = store.goals.find((g) => g.id === goalId);
+      if (!goal) return null;
+      return { id: randomUUID(), owner_id: "owner", goal_id: goalId, content_md: String(content ?? ""), created_at: now(), updated_at: now() };
+    },
   };
 }
 
@@ -562,6 +572,37 @@ function supabaseRepo() {
     };
   }
 
+  async function getGoalPlan(goalId) {
+    const ownerId = await getOwnerId();
+    const { data, error } = await supabase.from("goal_plans")
+      .select("*").eq("goal_id", goalId).eq("owner_id", ownerId).maybeSingle();
+    if (error) throw new Error(error.message);
+    return data || null;   // { ..., content_md } or null
+  }
+
+  async function upsertGoalPlan(goalId, content, note, source) {
+    const ownerId = await getOwnerId();
+    // verify the goal exists & is owned
+    const { data: goal, error: gErr } = await supabase.from("goals")
+      .select("id").eq("id", goalId).eq("owner_id", ownerId).maybeSingle();
+    if (gErr) throw new Error(gErr.message);
+    if (!goal) return null;
+    const nowIso = new Date().toISOString();
+    const { data: plan, error: pErr } = await supabase.from("goal_plans")
+      .upsert({ owner_id: ownerId, goal_id: goalId, content_md: String(content ?? ""), updated_at: nowIso }, { onConflict: "goal_id" })
+      .select("*").single();
+    if (pErr) throw new Error(pErr.message);
+    // append a revision (best-effort, mirror sbEvent + STRICT_AUDIT handling)
+    try {
+      const { error: rErr } = await supabase.from("goal_plan_revisions").insert({
+        owner_id: ownerId, goal_plan_id: plan.id, goal_id: goalId,
+        content_md: plan.content_md, note: note ?? null, source: safeSource(source),
+      });
+      if (rErr) { if (STRICT_AUDIT) throw new Error(`revision insert failed: ${rErr.message}`); else console.error("goal_plan_revisions insert failed (non-fatal):", rErr.message); }
+    } catch (e) { if (STRICT_AUDIT) throw e; }
+    return plan;
+  }
+
   return {
     searchTasks,
     getTask,
@@ -579,6 +620,8 @@ function supabaseRepo() {
     listTasks,
     deleteTask,
     prepareWeeklyReview,
+    getGoalPlan,
+    upsertGoalPlan,
   };
 }
 
@@ -840,6 +883,8 @@ const toolDefinitions = [
   ["brain_propose_reschedule", "Create an approval-required scheduling proposal.", objectSchema({ reason: string("Why the plan should change"), changes: { type: "array", items: { type: "string" } } }, ["reason", "changes"])],
   ["brain_approve_proposal", "Approve or reject a pending proposal.", objectSchema({ proposal_id: string("Proposal id"), decision: { type: "string", enum: ["approved", "rejected"] } }, ["proposal_id", "decision"])],
   ["brain_prepare_weekly_review", "Summarize the current planning week.", objectSchema({ date: string("ISO date within the requested week") })],
+  ["brain_get_plan", "Fetch a goal's markdown plan (its current content, or null if none).", objectSchema({ goal_id: string("Goal id") }, ["goal_id"])],
+  ["brain_update_plan", "Create or replace a goal's markdown plan. Writes an audited revision (source=mcp). Use to draft/update the plan as the goal evolves.", objectSchema({ goal_id: string("Goal id"), content: string("Full markdown plan content"), note: string("Optional reason for the update") }, ["goal_id", "content"])],
 ].map(([name, description, inputSchema]) => ({ name, description, inputSchema }));
 
 const resources = [
@@ -886,6 +931,8 @@ async function callTool(name, args = {}) {
   if (name === "brain_propose_reschedule") return repo.createProposal(args, "mcp");
   if (name === "brain_approve_proposal") return repo.decideProposal(args.proposal_id, args.decision);
   if (name === "brain_prepare_weekly_review") return repo.prepareWeeklyReview(args.date);
+  if (name === "brain_get_plan") return repo.getGoalPlan(args.goal_id);
+  if (name === "brain_update_plan") return repo.upsertGoalPlan(args.goal_id, args.content, args.note, "mcp");
   throw new Error(`Unknown MCP tool: ${name}`);
 }
 
