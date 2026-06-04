@@ -1071,6 +1071,23 @@ const WORKOUT_DRAFT_SCHEMA = {
   required: ["entries"],
 };
 
+const GOAL_DRAFT_SCHEMA = {
+  type: "object",
+  properties: {
+    title: { type: "string", description: "Clear outcome title, e.g. Train legs 2x per week" },
+    area: { type: "string", enum: ["Work", "Personal"] },
+    metric: { ...nullableString, description: "Measurable unit, e.g. workouts/week, kg, pages, ₹/mo" },
+    currentValue: { ...nullableNumber, description: "Current value, default 0 when unknown" },
+    targetValue: { ...nullableNumber, description: "Target value when measurable, else null" },
+    targetDate: { ...nullableString, description: "ISO date YYYY-MM-DD when a deadline is implied, else null" },
+    streamId: { ...nullableString, description: "Stream id from CONTEXT.streams, else null" },
+    projectId: { ...nullableString, description: "Project id from CONTEXT.projects, else null" },
+    tags: { type: "array", items: { type: "string" } },
+    planMd: { ...nullableString, description: "Concise markdown plan when the owner asks for a plan or steps, else null" },
+  },
+  required: ["title", "area"],
+};
+
 const RESCHEDULE_DRAFT_SCHEMA = {
   type: "object",
   properties: {
@@ -1097,7 +1114,7 @@ const TASK_UPDATE_DRAFT_SCHEMA = {
 const ORBIT_RESPOND_TOOL = {
   name: "orbit_respond",
   description:
-    "Reply to the owner and optionally attach structured drafts (tasks, existing task updates, workouts, reschedules) for them to review and commit.",
+    "Reply to the owner and optionally attach structured drafts (tasks, goals, existing task updates, workouts, reschedules) for them to review and commit.",
   input_schema: {
     type: "object",
     properties: {
@@ -1105,6 +1122,7 @@ const ORBIT_RESPOND_TOOL = {
       task_drafts: { type: "array", items: TASK_DRAFT_SCHEMA },
       task_update_drafts: { type: "array", items: TASK_UPDATE_DRAFT_SCHEMA },
       workout_drafts: { type: "array", items: WORKOUT_DRAFT_SCHEMA },
+      goal_drafts: { type: "array", items: GOAL_DRAFT_SCHEMA },
       reschedule_drafts: { type: "array", items: RESCHEDULE_DRAFT_SCHEMA },
     },
     required: ["reply"],
@@ -1142,9 +1160,10 @@ Answering questions:
 - For todos, what's due, today/tomorrow, overdue, blockers, meetings, or "what next", answer directly from CONTEXT.taskSummary, CONTEXT.todayTasks, CONTEXT.tomorrowTasks, and CONTEXT.openTasks. Meetings are stored as tasks — search titles/descriptions for meeting-like terms. If CONTEXT.sourceStatus.tasksLoaded is false and no task arrays exist, say the task context is still loading rather than guessing.
 
 Proposing drafts (call a tool only when the owner clearly wants to add/log/move something — one draft per distinct item):
-- create_task_draft — a NEW task. First check HINTS.possibleDuplicate and CONTEXT.recentTasks: if an active or completed task already covers it, do NOT create a draft; name the existing task (title, status, id) and suggest a note, reopen, or reschedule instead. Otherwise write a clear imperative title and a 1–3 sentence description (intent + definition of done). Set area "Work" for company stream/project work, else "Personal". Map streamId/projectId/goalId ONLY to ids present in CONTEXT, else null — never invent ids. Infer priority, a due bucket (today/tomorrow/backlog) and effortMinutes when implied; set dueAt (ISO) only when a clock time is stated.
+- create_task_draft — a NEW task. First check HINTS.possibleDuplicate and CONTEXT.recentTasks: if an active or completed task already covers it, do NOT create a draft; name the existing task (title, status, id) and suggest a note, reopen, or reschedule instead. Otherwise write a clear imperative title and a 1–3 sentence description (intent + definition of done). Set area "Work" for company stream/project work, else "Personal". Map streamId/projectId/goalId ONLY to ids present in CONTEXT, else null — never invent ids. Personal streams are valid: for gym/fitness/health/training tasks use the personal Health & Fitness stream id when present in CONTEXT.streams; for learning use Learning; for habits use Mindset & Habits. Infer priority, a due bucket (today/tomorrow/backlog) and effortMinutes when implied; set dueAt (ISO) only when a clock time is stated.
+- create_goal_draft — a NEW measurable outcome/goal. Use this when the owner says "goal", "target", "objective", "plan to", "I want to achieve", or asks to create a plan/roadmap. Map area, streamId, and projectId only from CONTEXT. For personal fitness goals use the Health & Fitness stream id when present. Use metric/currentValue/targetValue/targetDate when implied. Include planMd as concise markdown bullets/checkpoints when the owner asks for a plan or the goal needs one.
 - update_task_draft — change an EXISTING task (add_note, complete, block, skip, reschedule). taskId MUST be an id from CONTEXT; HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present.
-- log_workout_draft — when the owner reports training (e.g. "bench 35x8,8,6, incline db 20x10"): parse each exercise into sets of weightKg × reps, infer muscleGroup, set category (Push/Pull/Legs/…) when clear.
+- log_workout_draft — when the owner reports completed training with exercises/sets/reps (e.g. "bench 35x8,8,6, incline db 20x10"): parse each exercise into sets of weightKg × reps, infer muscleGroup, set category (Push/Pull/Legs/…) when clear. If they are planning a future workout instead, use create_task_draft under Health & Fitness.
 - propose_reschedule — when the owner wants to move/postpone a plan: a clear reason and 1–3 concrete changes.
 
 Never claim you created, saved, logged, completed, or moved anything — say you've drafted it for them to confirm. For pure questions or chit-chat, just reply with no tool call.`;
@@ -1227,6 +1246,12 @@ const CHAT_TOOLS = {
     inputSchema: jsonSchema(WORKOUT_DRAFT_SCHEMA),
     execute: async (input) => input,
   }),
+  create_goal_draft: tool({
+    description:
+      "Propose a NEW goal/target/outcome and optional markdown plan. Use only ids from CONTEXT for streamId/projectId.",
+    inputSchema: jsonSchema(GOAL_DRAFT_SCHEMA),
+    execute: async (input) => input,
+  }),
   propose_reschedule: tool({
     description: "Propose a reschedule / plan change with a clear reason and 1–3 concrete changes.",
     inputSchema: jsonSchema(RESCHEDULE_DRAFT_SCHEMA),
@@ -1250,6 +1275,7 @@ async function runForcedTool({ model, system, messages, tool, maxTokens = 1200 }
         task_drafts: [],
         task_update_drafts: [],
         workout_drafts: [],
+        goal_drafts: [],
         reschedule_drafts: [],
       };
     }
@@ -1402,11 +1428,13 @@ async function handleAiChat(body) {
   const taskDrafts = input.task_drafts ?? [];
   const taskUpdateDrafts = input.task_update_drafts ?? [];
   const workoutDrafts = input.workout_drafts ?? [];
+  const goalDrafts = input.goal_drafts ?? [];
   const rescheduleDrafts = input.reschedule_drafts ?? [];
   const drafts = {
     tasks: taskDrafts.length || !fallbackTask ? taskDrafts : [fallbackTask],
     taskUpdates: taskUpdateDrafts,
     workouts: workoutDrafts,
+    goals: goalDrafts,
     reschedules: rescheduleDrafts,
   };
   return {
@@ -1420,7 +1448,7 @@ function fallbackTaskDraft(message, context) {
   if (!/\b(add|create|capture|new|remind)\b/.test(lower) || !/\b(task|todo|remind|buy|call|review|update|fix|write|send)\b/.test(lower)) {
     return null;
   }
-  if (/\b(workout|gym|bench|squat|deadlift|curl|press)\b/.test(lower)) return null;
+  if (/\b(bench|squat|deadlift|curl|press)\b/.test(lower) && /\b\d+\s*x\s*\d+|\d+\s*×\s*\d+|\d+\s*kg\b/i.test(lower)) return null;
   if (/\b(postpone|move|reschedule|skip|blocked)\b/.test(lower)) return null;
 
   const priority = lower.includes("high priority")
@@ -1430,6 +1458,7 @@ function fallbackTaskDraft(message, context) {
       : "Medium";
   const area = lower.includes("personal") ? "Personal" : lower.includes("work") ? "Work" : "Personal";
   const due = lower.includes("tomorrow") ? "tomorrow" : lower.includes("today") ? "today" : "backlog";
+  const streamId = pickStreamIdForMessage(message, context, area);
   let title = String(message || "")
     .replace(/^(please\s+)?(add|create|capture)\s+(a|an|one)?\s*/i, "")
     .replace(/\b(low|medium|high)\s+priority\b/gi, "")
@@ -1447,7 +1476,7 @@ function fallbackTaskDraft(message, context) {
     title,
     description: `Captured from: "${message}"`,
     area,
-    streamId: area === "Work" ? context?.streams?.[0]?.id ?? null : null,
+    streamId,
     projectId: null,
     goalId: null,
     priority,
@@ -1456,6 +1485,21 @@ function fallbackTaskDraft(message, context) {
     effortMinutes: null,
     tags: [],
   };
+}
+
+function pickStreamIdForMessage(message, context, area) {
+  const streams = Array.isArray(context?.streams) ? context.streams : [];
+  const lower = String(message || "").toLowerCase();
+  const wantedAreaKind = area === "Work" ? "work" : "personal";
+  const scoped = streams.filter((s) => !s.areaKind || s.areaKind === wantedAreaKind);
+  const byName = (patterns) => scoped.find((s) => patterns.some((p) => String(s.name || "").toLowerCase().includes(p)))?.id ?? null;
+  if (/\b(gym|workout|fitness|health|leg|legs|push|pull|chest|back|shoulder|arms|cardio|train|training)\b/.test(lower)) {
+    return byName(["health", "fitness", "gym"]);
+  }
+  if (/\b(learn|learning|read|study|course|book)\b/.test(lower)) return byName(["learning"]);
+  if (/\b(habit|routine|mindset|meditat|journal)\b/.test(lower)) return byName(["habit", "mindset"]);
+  if (area === "Work") return scoped[0]?.id ?? null;
+  return null;
 }
 
 function inferRescheduledDueAt(message, task, context) {
@@ -1551,6 +1595,7 @@ function safeDraftReply(reply, drafts, usedFallback) {
     drafts.tasks.length > 0 ||
     drafts.taskUpdates.length > 0 ||
     drafts.workouts.length > 0 ||
+    (drafts.goals?.length ?? 0) > 0 ||
     drafts.reschedules.length > 0;
   if (usedFallback) return "I prepared a task draft for you to review before saving.";
   if (!hasDrafts) return reply.replace(/\b(done|added|created|saved|logged|moved)\b/gi, "drafted").trim();
@@ -1623,6 +1668,7 @@ async function aiSdkRoute(req, res) {
         for (const d of drafts.tasks ?? []) writeDraftTool(writer, "create_task_draft", d);
         for (const d of drafts.taskUpdates ?? []) writeDraftTool(writer, "update_task_draft", d);
         for (const d of drafts.workouts ?? []) writeDraftTool(writer, "log_workout_draft", d);
+        for (const d of drafts.goals ?? []) writeDraftTool(writer, "create_goal_draft", d);
         for (const d of drafts.reschedules ?? []) writeDraftTool(writer, "propose_reschedule", d);
         writer.write({ type: "finish" });
       },

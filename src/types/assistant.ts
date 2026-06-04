@@ -46,6 +46,19 @@ export type WorkoutDraft = {
   entries: WorkoutDraftEntry[];
 };
 
+export type GoalDraft = {
+  title: string;
+  area: TaskArea;
+  metric?: string | null;
+  currentValue?: number | null;
+  targetValue?: number | null;
+  targetDate?: string | null;
+  streamId?: string | null;
+  projectId?: string | null;
+  tags?: string[];
+  planMd?: string | null;
+};
+
 export type RescheduleDraft = {
   title: string;
   reason: string;
@@ -65,6 +78,7 @@ export type AssistantDrafts = {
   tasks: TaskDraft[];
   taskUpdates: TaskUpdateDraft[];
   workouts: WorkoutDraft[];
+  goals: GoalDraft[];
   reschedules: RescheduleDraft[];
 };
 
@@ -95,9 +109,18 @@ export type BrainContext = {
     blocked: number;
     completed: number;
   };
-  streams: { id: string; name: string }[];
+  streams: { id: string; name: string; areaKind?: "work" | "personal" | null }[];
   projects: { id: string; name: string; streamId: string | null }[];
-  goals: { id: string; title: string; area: string }[];
+  goals: {
+    id: string;
+    title: string;
+    area: string;
+    streamId?: string | null;
+    projectId?: string | null;
+    metric?: string | null;
+    targetValue?: number | null;
+    targetDate?: string | null;
+  }[];
   people: { id: string; name: string }[];
   exercises: { name: string; muscleGroup: string | null }[];
   recentWorkouts: { exercise: string; muscleGroup: string | null; lastDate: string | null }[];

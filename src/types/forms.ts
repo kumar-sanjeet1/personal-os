@@ -35,6 +35,21 @@ export type CapturePayload = {
 
 export type ProposalDecision = "approved" | "rejected";
 
+/** Goal capture input. Produced by the AI assistant or future manual goal forms. */
+export type GoalCapturePayload = {
+  title: string;
+  area: TaskArea;
+  metric?: string | null;
+  currentValue?: number | null;
+  targetValue?: number | null;
+  targetDate?: string | null;
+  streamId?: string | null;
+  projectId?: string | null;
+  tags?: string[];
+  /** Optional markdown plan to save immediately after the goal is created. */
+  planMd?: string | null;
+};
+
 // --- gym logging (Phase 6B / 6D) ---------------------------------------------
 
 /** One set within a logged exercise. */

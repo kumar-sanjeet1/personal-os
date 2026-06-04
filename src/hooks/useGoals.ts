@@ -1,6 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { fetchGoals } from "@/data/goals";
+import { createGoal, fetchGoals } from "@/data/goals";
+import { upsertGoalPlan } from "@/data/goalPlans";
+import { useAuth } from "@/hooks/useAuth";
+import type { GoalCapturePayload } from "@/types/forms";
 
 export function useGoals() {
   return useQuery({ queryKey: ["goals"], queryFn: () => fetchGoals() });
@@ -12,4 +15,26 @@ export function useStreamGoals(streamId: string) {
 
 export function useProjectGoals(projectId: string) {
   return useQuery({ queryKey: ["goals", "project", projectId], queryFn: () => fetchGoals({ projectId }), enabled: !!projectId });
+}
+
+export function useCreateGoal() {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+
+  return useMutation({
+    mutationFn: async (payload: GoalCapturePayload) => {
+      if (!user) throw new Error("You must be signed in to create a goal.");
+      const goal = await createGoal(user.id, payload);
+      if (payload.planMd?.trim()) {
+        await upsertGoalPlan(user.id, goal.id, payload.planMd.trim(), "Created from Orbit Brain draft");
+      }
+      return goal;
+    },
+    onSuccess: (_goal, payload) => {
+      qc.invalidateQueries({ queryKey: ["goals"] });
+      qc.invalidateQueries({ queryKey: ["goalPlan"] });
+      if (payload.streamId) qc.invalidateQueries({ queryKey: ["goals", "stream", payload.streamId] });
+      if (payload.projectId) qc.invalidateQueries({ queryKey: ["goals", "project", payload.projectId] });
+    },
+  });
 }

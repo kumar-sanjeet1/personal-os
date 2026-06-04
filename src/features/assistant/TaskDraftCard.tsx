@@ -50,7 +50,7 @@ export function TaskDraftCard({ draft }: { draft: TaskDraft }) {
       area: draft.area,
       due: draft.due ?? (draft.dueAt ? "today" : "backlog"),
       dueAt: draft.dueAt ?? null,
-      streamId: draft.area === "Work" ? (draft.streamId ?? null) : null,
+      streamId: draft.streamId ?? null,
       projectId: draft.projectId ?? null,
       goalId: draft.goalId ?? null,
       priority: draft.priority ?? "Medium",
