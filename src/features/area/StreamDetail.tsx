@@ -22,9 +22,9 @@ export function StreamDetail({ area }: { area: "work" | "personal" }) {
   const base = area === "work" ? "/work" : "/personal";
 
   const { data: streams, isLoading: streamsLoading } = useStreams({ areaKind: area });
-  const { data: projects } = useProjects(streamId);
-  const { data: tasks } = useTasks({ streamId, status: [...OPEN_STATUSES] });
-  const { data: streamGoals } = useStreamGoals(streamId!);
+  const { data: projects, isLoading: projectsLoading } = useProjects(streamId);
+  const { data: tasks, isLoading: tasksLoading } = useTasks({ streamId, status: [...OPEN_STATUSES] });
+  const { data: streamGoals, isLoading: streamGoalsLoading } = useStreamGoals(streamId!);
   const { data: allGoals } = useGoals();
 
   if (streamsLoading) return <TaskListSkeleton count={4} />;
@@ -92,7 +92,9 @@ export function StreamDetail({ area }: { area: "work" | "personal" }) {
       {/* Projects section */}
       <div>
         <SectionHeader title="Projects" />
-        {projects && projects.length > 0 ? (
+        {projectsLoading ? (
+          <TaskListSkeleton count={2} />
+        ) : projects && projects.length > 0 ? (
           <div className="grid grid-cols-2 gap-3">
             {projects.map((project) => (
               <ProjectTile
@@ -110,7 +112,12 @@ export function StreamDetail({ area }: { area: "work" | "personal" }) {
       </div>
 
       {/* Stream-level goals section */}
-      {streamLevelGoals.length > 0 && (
+      {streamGoalsLoading ? (
+        <div>
+          <SectionHeader title="Stream Goals" />
+          <TaskListSkeleton count={2} />
+        </div>
+      ) : streamLevelGoals.length > 0 && (
         <div>
           <SectionHeader title="Stream Goals" />
           <div className="space-y-3">
@@ -122,7 +129,12 @@ export function StreamDetail({ area }: { area: "work" | "personal" }) {
       )}
 
       {/* Stream-level tasks section */}
-      {streamLevelTasks.length > 0 && (
+      {tasksLoading ? (
+        <div>
+          <SectionHeader title="Stream Tasks" />
+          <TaskListSkeleton count={2} />
+        </div>
+      ) : streamLevelTasks.length > 0 && (
         <div>
           <SectionHeader title="Stream Tasks" />
           <div className="space-y-2.5">
