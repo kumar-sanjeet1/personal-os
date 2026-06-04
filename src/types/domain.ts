@@ -78,6 +78,7 @@ export type Stream = {
   name: string;
   color: string | null;
   areaId: string | null;
+  areaKind: "work" | "personal" | null;
 };
 
 export type Project = {
@@ -101,6 +102,8 @@ export type Goal = {
   tags: string[];
   /** 0–100 derived progress. */
   progress: number;
+  streamId: string | null;
+  projectId: string | null;
 };
 
 export type Habit = {

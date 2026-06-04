@@ -41,9 +41,9 @@ export interface Database {
         Relationships: [];
       };
       goals: {
-        Row: { id: string; owner_id: string; area_id: string; title: string; metric: string | null; current_value: number; target_value: number | null; target_date: string | null; tags: string[]; created_at: string; updated_at: string };
-        Insert: { id?: string; owner_id: string; area_id: string; title: string; metric?: string | null; current_value?: number; target_value?: number | null; target_date?: string | null; tags?: string[]; created_at?: string; updated_at?: string };
-        Update: { id?: string; owner_id?: string; area_id?: string; title?: string; metric?: string | null; current_value?: number; target_value?: number | null; target_date?: string | null; tags?: string[]; created_at?: string; updated_at?: string };
+        Row: { id: string; owner_id: string; area_id: string; title: string; metric: string | null; current_value: number; target_value: number | null; target_date: string | null; tags: string[]; stream_id: string | null; project_id: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; area_id: string; title: string; metric?: string | null; current_value?: number; target_value?: number | null; target_date?: string | null; tags?: string[]; stream_id?: string | null; project_id?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; area_id?: string; title?: string; metric?: string | null; current_value?: number; target_value?: number | null; target_date?: string | null; tags?: string[]; stream_id?: string | null; project_id?: string | null; created_at?: string; updated_at?: string };
         Relationships: [];
       };
       milestones: {

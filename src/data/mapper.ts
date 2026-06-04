@@ -136,11 +136,21 @@ export function dbGoalToUi(row: GoalRowJoined): Goal {
     targetDate: row.target_date,
     tags: row.tags ?? [],
     progress,
+    streamId: row.stream_id ?? null,
+    projectId: row.project_id ?? null,
   };
 }
 
-export function dbStreamToUi(row: StreamRow): Stream {
-  return { id: row.id, name: row.name, color: row.color, areaId: row.area_id };
+export type StreamRowJoined = StreamRow & {
+  area?: { id: string; name: string; kind: string } | null;
+};
+
+export function dbStreamToUi(row: StreamRow | StreamRowJoined): Stream {
+  const joined = row as StreamRowJoined;
+  const kind = joined.area?.kind;
+  const areaKind: "work" | "personal" | null =
+    kind === "work" ? "work" : kind === "personal" ? "personal" : null;
+  return { id: row.id, name: row.name, color: row.color, areaId: row.area_id, areaKind };
 }
 
 export function dbProjectToUi(row: ProjectRow): Project {

@@ -53,10 +53,10 @@ const nextId = () => `demo-${idSeq++}`;
 
 // --- seed: streams / projects / goals ----------------------------------------
 const streams: Stream[] = [
-  { id: "s-tech", name: "Tech", color: "#0B6BCB", areaId: "a-work" },
-  { id: "s-marketing", name: "Marketing", color: "#c026d3", areaId: "a-work" },
-  { id: "s-business", name: "Business", color: "#059669", areaId: "a-work" },
-  { id: "s-operations", name: "Operations", color: "#b45309", areaId: "a-work" },
+  { id: "s-tech", name: "Tech", color: "#0B6BCB", areaId: "a-work", areaKind: "work" },
+  { id: "s-marketing", name: "Marketing", color: "#c026d3", areaId: "a-work", areaKind: "work" },
+  { id: "s-business", name: "Business", color: "#059669", areaId: "a-work", areaKind: "work" },
+  { id: "s-operations", name: "Operations", color: "#b45309", areaId: "a-work", areaKind: "work" },
 ];
 
 const projects: Project[] = [
@@ -67,10 +67,10 @@ const projects: Project[] = [
 ];
 
 const goals: Goal[] = [
-  { id: "g-launch", title: "Launch Trip Mini", area: "Work", metric: "% complete", currentValue: 65, targetValue: 100, targetDate: at(30), tags: ["product"], progress: 65 },
-  { id: "g-rev", title: "Reach ₹5L MRR", area: "Work", metric: "₹ (lakh)", currentValue: 2, targetValue: 5, targetDate: at(90), tags: ["revenue"], progress: 40 },
-  { id: "g-fit", title: "Gym 4× / week", area: "Personal", metric: "sessions", currentValue: 3, targetValue: 4, targetDate: at(7), tags: ["health"], progress: 75 },
-  { id: "g-read", title: "Read 12 books", area: "Personal", metric: "books", currentValue: 6, targetValue: 12, targetDate: at(200), tags: ["learning"], progress: 50 },
+  { id: "g-launch", title: "Launch Trip Mini", area: "Work", metric: "% complete", currentValue: 65, targetValue: 100, targetDate: at(30), tags: ["product"], progress: 65, streamId: null, projectId: null },
+  { id: "g-rev", title: "Reach ₹5L MRR", area: "Work", metric: "₹ (lakh)", currentValue: 2, targetValue: 5, targetDate: at(90), tags: ["revenue"], progress: 40, streamId: null, projectId: null },
+  { id: "g-fit", title: "Gym 4× / week", area: "Personal", metric: "sessions", currentValue: 3, targetValue: 4, targetDate: at(7), tags: ["health"], progress: 75, streamId: null, projectId: null },
+  { id: "g-read", title: "Read 12 books", area: "Personal", metric: "books", currentValue: 6, targetValue: 12, targetDate: at(200), tags: ["learning"], progress: 50, streamId: null, projectId: null },
 ];
 
 // --- mutable stores ----------------------------------------------------------
