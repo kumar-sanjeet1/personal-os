@@ -17,6 +17,8 @@ import type {
   ExerciseRow,
   WorkoutSessionRow,
   WorkoutSetRow,
+  GoalPlanRow,
+  GoalPlanRevisionRow,
 } from "@/types/database";
 import type {
   Task,
@@ -34,6 +36,8 @@ import type {
   Exercise,
   WorkoutSession,
   WorkoutSet,
+  GoalPlan,
+  GoalPlanRevision,
 } from "@/types/domain";
 import { formatDue, formatTime, formatEffort } from "@/lib/dateUtils";
 
@@ -276,6 +280,29 @@ export function dbReviewToUi(row: ReviewRow): Review {
     periodStart: row.period_start,
     content,
     approvedAt: row.approved_at,
+    createdAt: row.created_at,
+  };
+}
+
+// --- goal plans (GP feature) -------------------------------------------------
+
+export function dbGoalPlanToUi(row: GoalPlanRow): GoalPlan {
+  return {
+    id: row.id,
+    goalId: row.goal_id,
+    contentMd: row.content_md,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function dbGoalPlanRevisionToUi(row: GoalPlanRevisionRow): GoalPlanRevision {
+  return {
+    id: row.id,
+    goalId: row.goal_id,
+    contentMd: row.content_md,
+    note: row.note,
+    source: row.source,
     createdAt: row.created_at,
   };
 }

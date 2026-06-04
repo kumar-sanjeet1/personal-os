@@ -118,6 +118,18 @@ export interface Database {
         Update: { id?: string; owner_id?: string; session_id?: string; exercise_id?: string; set_index?: number; weight_kg?: number; reps?: number; rpe?: number | null; created_at?: string };
         Relationships: [];
       };
+      goal_plans: {
+        Row: { id: string; owner_id: string; goal_id: string; content_md: string; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; goal_id: string; content_md: string; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; goal_id?: string; content_md?: string; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
+      goal_plan_revisions: {
+        Row: { id: string; owner_id: string; goal_plan_id: string; goal_id: string; content_md: string; note: string | null; source: string; created_at: string };
+        Insert: { id?: string; owner_id: string; goal_plan_id: string; goal_id: string; content_md: string; note?: string | null; source?: string; created_at?: string };
+        Update: { id?: string; owner_id?: string; goal_plan_id?: string; goal_id?: string; content_md?: string; note?: string | null; source?: string; created_at?: string };
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: Record<string, never>;
@@ -150,3 +162,7 @@ export type MilestoneRow = Database["public"]["Tables"]["milestones"]["Row"];
 export type ExerciseRow = Database["public"]["Tables"]["exercises"]["Row"];
 export type WorkoutSessionRow = Database["public"]["Tables"]["workout_sessions"]["Row"];
 export type WorkoutSetRow = Database["public"]["Tables"]["workout_sets"]["Row"];
+export type GoalPlanRow = Database["public"]["Tables"]["goal_plans"]["Row"];
+export type GoalPlanInsert = Database["public"]["Tables"]["goal_plans"]["Insert"];
+export type GoalPlanRevisionRow = Database["public"]["Tables"]["goal_plan_revisions"]["Row"];
+export type GoalPlanRevisionInsert = Database["public"]["Tables"]["goal_plan_revisions"]["Insert"];

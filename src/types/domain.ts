@@ -181,6 +181,25 @@ export interface ProjectActivityItem {
   createdAt: string;
 }
 
+// --- goal plans (GP feature) -------------------------------------------------
+
+export interface GoalPlan {
+  id: string;
+  goalId: string;
+  contentMd: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GoalPlanRevision {
+  id: string;
+  goalId: string;
+  contentMd: string;
+  note: string | null;
+  source: string;
+  createdAt: string;
+}
+
 /**
  * Per-exercise rollup powering the Gym tab: the most recent session's sets plus
  * a top-weight history for the sparkline. The suggestion is derived (never stored)
