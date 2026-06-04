@@ -83,7 +83,7 @@ type NamedRef = { id: string; name: string } | null;
 type TitledRef = { id: string; title: string } | null;
 
 export type TaskRowJoined = TaskRow & {
-  stream?: NamedRef;
+  stream?: ({ id: string; name: string; area?: { kind: string } | null }) | null;
   project?: NamedRef;
   goal?: TitledRef;
   assignee?: NamedRef;
@@ -99,9 +99,17 @@ export function dbTaskToUi(row: TaskRowJoined): Task {
     id: row.id,
     title: row.title,
     description: row.description ?? null,
-    // Heuristic that matches the capture flow: Work tasks carry a company stream,
-    // Personal tasks do not.
-    area: row.stream_id ? "Work" : "Personal",
+    // Area is the task's stream's area kind. A Personal task may live under a
+    // personal-area stream; only fall back to the stream_id heuristic when the
+    // joined area kind is unavailable.
+    area:
+      row.stream?.area?.kind === "personal"
+        ? "Personal"
+        : row.stream?.area?.kind === "work"
+          ? "Work"
+          : row.stream_id
+            ? "Work"
+            : "Personal",
     stream: row.stream?.name ?? "",
     project: row.project?.name ?? "",
     priority: dbPriorityToUi(row.priority),

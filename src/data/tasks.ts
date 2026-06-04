@@ -22,7 +22,7 @@ import {
 /** Embed related names so the UI can render without extra round-trips. */
 const TASK_SELECT = `
   *,
-  stream:streams ( id, name ),
+  stream:streams ( id, name, area:areas ( kind ) ),
   project:projects ( id, name ),
   goal:goals ( id, title ),
   assignee:people ( id, name )
@@ -67,8 +67,9 @@ export async function fetchTasks(filters: TaskFilters = {}): Promise<Task[]> {
   }
   if (filters.projectId) q = q.eq("project_id", filters.projectId);
   if (filters.streamId) q = q.eq("stream_id", filters.streamId);
-  if (filters.area === "Work") q = q.not("stream_id", "is", null);
-  if (filters.area === "Personal") q = q.is("stream_id", null);
+  // NOTE: `area` is filtered client-side after mapping (below). It's the task's
+  // stream's area kind — a Personal task may live under a personal-area stream,
+  // so `stream_id IS NULL/NOT NULL` is no longer a correct proxy for area.
   if (filters.assignedToOthers) q = q.not("assignee_id", "is", null);
 
   if (filters.backlog) {
@@ -86,7 +87,9 @@ export async function fetchTasks(filters: TaskFilters = {}): Promise<Task[]> {
 
   const { data, error } = await q;
   if (error) throw new Error(`Failed to load tasks: ${error.message}`);
-  return (data as TaskRowJoined[]).map(dbTaskToUi);
+  let tasks = (data as TaskRowJoined[]).map(dbTaskToUi);
+  if (filters.area) tasks = tasks.filter((t) => t.area === filters.area);
+  return tasks;
 }
 
 export async function fetchTaskById(id: string): Promise<Task | null> {
@@ -178,7 +181,7 @@ export async function createTask(ownerId: string, payload: CapturePayload): Prom
       owner_id: ownerId,
       title: payload.title.trim(),
       description: payload.description ?? null,
-      stream_id: payload.area === "Work" ? (payload.streamId ?? null) : null,
+      stream_id: payload.streamId ?? null,
       project_id: payload.projectId ?? null,
       goal_id: payload.goalId ?? null,
       status: "todo",
