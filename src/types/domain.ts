@@ -53,9 +53,26 @@ export type Proposal = {
   id: string;
   title: string;
   reason: string;
-  changes: string[];
+  changes: ProposalChange[];
   status: "pending" | "approved" | "rejected";
 };
+
+export type ProposalChange =
+  | string
+  | {
+      type: "task_patch";
+      taskId: string;
+      label: string;
+      patch: {
+        title?: string;
+        description?: string | null;
+        status?: TaskStatus;
+        priority?: TaskPriority;
+        dueAt?: string | null;
+        due_at?: string | null;
+        tags?: string[];
+      };
+    };
 
 export type ChatMessage = {
   id: number;

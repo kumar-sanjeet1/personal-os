@@ -13,6 +13,7 @@ import type {
   Person,
   Project,
   Proposal,
+  ProposalChange,
   Review,
   Stream,
   Task,
@@ -375,7 +376,7 @@ export function demoFetchProposals(opts: { status?: "pending" | "approved" | "re
   if (opts.limit) list = list.slice(0, opts.limit);
   return delay(list);
 }
-export function demoCreateProposal(input: { title: string; reason: string; changes?: string[] }): Promise<Proposal> {
+export function demoCreateProposal(input: { title: string; reason: string; changes?: ProposalChange[] }): Promise<Proposal> {
   const proposal: Proposal = { id: nextId(), title: input.title, reason: input.reason, changes: input.changes ?? [], status: "pending" };
   proposals = [proposal, ...proposals];
   return delay(proposal);

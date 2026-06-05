@@ -469,11 +469,101 @@ function supabaseRepo() {
     return data;
   }
 
+  async function findLegacyProposalTask(ownerId, text) {
+    const uuid = String(text || "").match(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i)?.[0];
+    if (uuid) {
+      const { data, error } = await bounded(tasksSelect().eq("owner_id", ownerId).eq("id", uuid).maybeSingle());
+      if (error) throw new Error(error.message);
+      if (data) return sbRowToTask(data);
+    }
+
+    const shortId = String(text || "").match(/\b[0-9a-f]{8,12}\b/i)?.[0]?.toLowerCase();
+    if (!shortId) return null;
+    const { data, error } = await bounded(tasksSelect().eq("owner_id", ownerId).limit(300));
+    if (error) throw new Error(error.message);
+    return (data || []).map(sbRowToTask).find((task) => task.id.toLowerCase().startsWith(shortId)) || null;
+  }
+
+  async function legacyProposalPatch(ownerId, proposal) {
+    const changes = Array.isArray(proposal.changes) ? proposal.changes.filter((c) => typeof c === "string") : [];
+    const text = [proposal.title, proposal.reason, ...changes].join("\n");
+    const task = await findLegacyProposalTask(ownerId, text);
+    if (!task) return null;
+
+    const patch = {};
+    const dueAt = parseLegacyProposalDueAt(text);
+    const status = parseLegacyProposalStatus(text) ?? (dueAt && task.status === "skipped" ? "todo" : null);
+    const priority = parseLegacyProposalPriority(text);
+    if (dueAt) patch.due_at = dueAt;
+    if (status) patch.status = status === "progress" ? "in_progress" : status;
+    if (priority) patch.priority = priority.toLowerCase();
+    if (Object.keys(patch).length === 0) return null;
+
+    return {
+      taskId: task.id,
+      patch,
+      label: `Apply legacy Brain proposal to ${task.title}`,
+    };
+  }
+
   async function decideProposal(id, decision) {
     if (decision !== "approved" && decision !== "rejected") {
       throw new Error(`Invalid decision "${decision}" (expected "approved" or "rejected").`);
     }
     const ownerId = await getOwnerId();
+    const { data: beforeProposal, error: loadError } = await supabase
+      .from("brain_proposals")
+      .select("*")
+      .eq("id", id)
+      .eq("owner_id", ownerId)
+      .maybeSingle();
+    if (loadError) throw new Error(loadError.message);
+    if (!beforeProposal) return null;
+    if (decision === "approved") {
+      let appliedStructuredChange = false;
+      for (const change of beforeProposal.changes || []) {
+        if (change && typeof change === "object" && change.type === "task_patch" && change.taskId) {
+          appliedStructuredChange = true;
+          const rawPatch = change.patch || {};
+          const patch = {};
+          if (rawPatch.title !== undefined) patch.title = rawPatch.title;
+          if (rawPatch.description !== undefined) patch.description = rawPatch.description;
+          if (rawPatch.status !== undefined) {
+            patch.status = rawPatch.status === "progress" ? "in_progress" : rawPatch.status;
+          }
+          if (rawPatch.priority !== undefined) patch.priority = rawPatch.priority;
+          if (rawPatch.dueAt !== undefined || rawPatch.due_at !== undefined) {
+            patch.due_at = rawPatch.dueAt ?? rawPatch.due_at;
+          }
+          if (rawPatch.stream_id !== undefined) patch.stream_id = rawPatch.stream_id;
+          if (rawPatch.project_id !== undefined) patch.project_id = rawPatch.project_id;
+          if (rawPatch.goal_id !== undefined) patch.goal_id = rawPatch.goal_id;
+          await updateTask(
+            change.taskId,
+            {
+              ...patch,
+              event_type: "proposal_applied",
+            },
+            `Applied Brain suggestion ${id}: ${change.label || "Task update"}`,
+            "mcp",
+          );
+        }
+      }
+      if (!appliedStructuredChange) {
+        const legacy = await legacyProposalPatch(ownerId, beforeProposal);
+        if (legacy) {
+          await updateTask(
+            legacy.taskId,
+            {
+              ...legacy.patch,
+              event_type: "proposal_applied",
+            },
+            `Applied Brain suggestion ${id}: ${legacy.label}`,
+            "mcp",
+          );
+        }
+      }
+    }
     const { data, error } = await supabase
       .from("brain_proposals")
       .update({ status: decision, decided_at: new Date().toISOString() })
@@ -873,6 +963,48 @@ function addDaysLocal(dateStr, n) {
   return d.toISOString().slice(0, 10);
 }
 
+function parseLegacyProposalDueAt(text) {
+  const source = String(text || "");
+  const iso = source.match(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?\b/i)?.[0];
+  if (iso) {
+    const date = new Date(iso);
+    if (!Number.isNaN(date.getTime())) return date.toISOString();
+  }
+
+  const withTime = source.match(/\b(\d{4}-\d{2}-\d{2})\s*(?:at|@)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(IST)?\b/i);
+  if (withTime) {
+    const [, dateStr, hh, mm = "0", ampm] = withTime;
+    let hour = Number(hh);
+    const minute = Number(mm);
+    if (ampm?.toLowerCase() === "pm" && hour < 12) hour += 12;
+    if (ampm?.toLowerCase() === "am" && hour === 12) hour = 0;
+    const date = localDateTimeToUtc(dateStr, hour, minute, DEFAULT_TZ_OFFSET_MINUTES);
+    if (!Number.isNaN(date.getTime())) return date.toISOString();
+  }
+
+  const dateOnly = source.match(/\b(\d{4}-\d{2}-\d{2})\b/)?.[1];
+  if (dateOnly) return dueAtFromLocalDate(dateOnly, DEFAULT_TZ_OFFSET_MINUTES);
+  return null;
+}
+
+function parseLegacyProposalStatus(text) {
+  const lower = String(text || "").toLowerCase();
+  if (/\b(done|completed?|finished?|mark(ed)? complete)\b/.test(lower)) return "done";
+  if (/\b(in[_\s-]?progress|progress|started?|working on)\b/.test(lower)) return "progress";
+  if (/\b(blocked|mark(ed)? blocked)\b/.test(lower)) return "blocked";
+  if (/\b(skipped?|skip)\b/.test(lower)) return "skipped";
+  if (/\b(todo|to do|open|reopen|active|reactivat(e|ed))\b/.test(lower)) return "todo";
+  return null;
+}
+
+function parseLegacyProposalPriority(text) {
+  const match =
+    String(text || "").match(/\b(?:priority\s*(?:to|:)?\s*|set priority to\s*)?(high|medium|low)\s+priority\b/i) ||
+    String(text || "").match(/\bpriority\s*(?:to|:)?\s*(high|medium|low)\b/i);
+  if (!match) return null;
+  return match[1].toLowerCase();
+}
+
 const objectSchema = (properties, required = []) => ({ type: "object", properties, required });
 const string = (description) => ({ type: "string", description });
 const toolDefinitions = [
@@ -1094,6 +1226,19 @@ const RESCHEDULE_DRAFT_SCHEMA = {
     title: { type: "string" },
     reason: { type: "string" },
     changes: { type: "array", items: { type: "string" } },
+    dueAt: { ...nullableString, description: "ISO datetime for the recommended new due time when scheduling changes." },
+    taskPatch: {
+      type: "object",
+      properties: {
+        taskId: { ...nullableString, description: "Existing task id from the request/context." },
+        title: { ...nullableString, description: "Improved title when needed, else null." },
+        description: { ...nullableString, description: "Improved task description/context when needed, else null." },
+        status: { anyOf: [{ type: "string", enum: ["todo", "progress", "done", "blocked", "skipped"] }, { type: "null" }] },
+        priority: { anyOf: [{ type: "string", enum: ["High", "Medium", "Low"] }, { type: "null" }] },
+        dueAt: { ...nullableString, description: "ISO datetime for the proposed due time, else null." },
+        tags: { type: "array", items: { type: "string" } },
+      },
+    },
   },
   required: ["title", "reason", "changes"],
 };
@@ -1144,7 +1289,7 @@ const ORBIT_REVIEW_TOOL = {
 
 const ORBIT_RESCHEDULE_TOOL = {
   name: "orbit_reschedule",
-  description: "Return a recovery-aware reschedule proposal for one task.",
+  description: "Return a reviewable task suggestion for one existing task, including a machine-readable patch when useful.",
   input_schema: RESCHEDULE_DRAFT_SCHEMA,
 };
 
@@ -1172,7 +1317,9 @@ const BRIEF_SYSTEM = `You are Orbit. Write a brief, energizing daily briefing (2
 
 const REVIEW_SYSTEM = `You are Orbit. Produce a weekly review from the CONTEXT: what progressed, what stalled, and notable patterns including training consistency and progression. Then give concrete, actionable recommendations for next week. Always call the orbit_review tool.`;
 
-const RESCHEDULE_SYSTEM = `You are Orbit. The owner wants to reschedule a task. Use the task, their reason, and the CONTEXT — including recent workouts for recovery awareness: if a muscle group was trained hard very recently and this is a related training task, protect recovery. Propose a recovery-aware reschedule. "title" like "Reschedule: <task>". "reason" explains the recommendation in one or two sentences. "changes" lists 1–3 concrete steps. Always call the orbit_reschedule tool.`;
+const RESCHEDULE_SYSTEM = `You are Orbit. The owner wants an improvement suggestion for one existing task. Use the task, their note, and the CONTEXT. This may be a postpone/reschedule request, a request to improve title/details, a priority correction, or extra task context.
+
+Return a reviewable suggestion. If the task should be changed, include taskPatch with taskId from the request and only the fields that should change. Do not include dueAt for pure title/details/priority/context edits. For postpone/reschedule, include taskPatch.dueAt as an ISO datetime and also mirror it in dueAt. If a skipped task is being moved back into the plan, include taskPatch.status="todo"; keep blocked tasks blocked unless the owner says the blocker is cleared. For fitness tasks, use recent workouts for recovery awareness: avoid consecutive hard sessions for the same muscle group when possible. "title" should be like "Suggestion: <task>" or "Reschedule: <task>". "reason" explains the recommendation in one or two sentences. "changes" lists 1–3 concrete human-readable steps. Always call the orbit_reschedule tool.`;
 
 function systemWithContext(staticText, context) {
   return [
@@ -1792,6 +1939,16 @@ async function handleReschedule(body) {
     title: input.title || `Reschedule: ${body.task?.title ?? "task"}`,
     reason: input.reason || body.reason || "Schedule adjustment requested.",
     changes: input.changes ?? [],
+    dueAt: input.dueAt ?? input.taskPatch?.dueAt ?? null,
+    taskPatch: input.taskPatch
+      ? {
+          ...input.taskPatch,
+          taskId: input.taskPatch.taskId || body.task?.id || null,
+          dueAt: input.taskPatch.dueAt ?? input.dueAt ?? null,
+        }
+      : input.dueAt
+        ? { taskId: body.task?.id || null, dueAt: input.dueAt }
+        : null,
   };
 }
 

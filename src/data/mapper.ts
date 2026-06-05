@@ -38,6 +38,7 @@ import type {
   WorkoutSet,
   GoalPlan,
   GoalPlanRevision,
+  ProposalChange,
 } from "@/types/domain";
 import { formatDue, formatTime, formatEffort } from "@/lib/dateUtils";
 
@@ -198,9 +199,22 @@ export function dbPersonToUi(row: PersonRow): Person {
 }
 
 export function dbProposalToUi(row: ProposalRow): Proposal {
-  let changes: string[] = [];
+  let changes: ProposalChange[] = [];
   if (Array.isArray(row.changes)) {
-    changes = row.changes.map((c) => (typeof c === "string" ? c : JSON.stringify(c)));
+    changes = row.changes.map((c) => {
+      if (typeof c === "string") return c;
+      if (
+        c &&
+        typeof c === "object" &&
+        !Array.isArray(c) &&
+        (c as { type?: unknown }).type === "task_patch" &&
+        typeof (c as { taskId?: unknown }).taskId === "string" &&
+        typeof (c as { label?: unknown }).label === "string"
+      ) {
+        return c as ProposalChange;
+      }
+      return JSON.stringify(c);
+    });
   }
   return {
     id: row.id,

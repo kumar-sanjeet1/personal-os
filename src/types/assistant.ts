@@ -63,6 +63,16 @@ export type RescheduleDraft = {
   title: string;
   reason: string;
   changes: string[];
+  dueAt?: string | null;
+  taskPatch?: {
+    taskId?: string;
+    title?: string;
+    description?: string | null;
+    status?: "todo" | "progress" | "done" | "blocked" | "skipped";
+    priority?: TaskPriority;
+    dueAt?: string | null;
+    tags?: string[];
+  } | null;
 };
 
 export type TaskUpdateDraft = {

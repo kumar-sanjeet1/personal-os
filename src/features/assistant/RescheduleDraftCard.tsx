@@ -4,6 +4,7 @@ import { CalendarClock, Check, X } from "lucide-react";
 import { toast } from "sonner";
 
 import type { RescheduleDraft } from "@/types/assistant";
+import type { ProposalChange } from "@/types/domain";
 import { useCreateProposal } from "@/hooks/useBrainProposals";
 import { useUiStore } from "@/store/uiStore";
 import { DraftCard, ResolvedCard } from "@/features/assistant/DraftCard";
@@ -14,9 +15,37 @@ export function RescheduleDraftCard({ draft }: { draft: RescheduleDraft }) {
   const closeAssistant = useUiStore((s) => s.closeAssistant);
   const [state, setState] = useState<"draft" | "committed" | "dismissed">("draft");
 
+  function proposalChanges(): ProposalChange[] {
+    const taskId = draft.taskPatch?.taskId;
+    if ((draft.taskPatch || draft.dueAt) && taskId) {
+      const changes: ProposalChange[] = [
+        {
+          type: "task_patch",
+          taskId,
+          label: draft.changes[0] ?? "Apply Brain schedule suggestion",
+          patch: {
+            title: draft.taskPatch?.title,
+            description: draft.taskPatch?.description,
+            status: draft.taskPatch?.status,
+            priority: draft.taskPatch?.priority,
+            dueAt: draft.taskPatch?.dueAt ?? draft.dueAt ?? null,
+            tags: draft.taskPatch?.tags,
+          },
+        },
+        ...draft.changes.slice(1),
+      ];
+      return changes;
+    }
+    return draft.changes;
+  }
+
   async function confirm() {
     try {
-      await createProposal.mutateAsync({ title: draft.title, reason: draft.reason, changes: draft.changes });
+      await createProposal.mutateAsync({
+        title: draft.title,
+        reason: draft.reason,
+        changes: proposalChanges(),
+      });
       setState("committed");
       toast.success("Proposal sent to Brain Inbox.");
     } catch (err) {

@@ -9,7 +9,11 @@ const ACTION_META: Record<
   { verb: string; placeholder: string; destructive?: boolean }
 > = {
   complete: { verb: "Complete", placeholder: "Optional: what was the outcome?" },
-  postpone: { verb: "Propose reschedule", placeholder: "Why postpone? The Brain will draft a new slot." },
+  postpone: {
+    verb: "Create suggestion",
+    placeholder:
+      "Tell Brain what to adjust: postpone, improve title/details, change priority, add context, or reshape this task.",
+  },
   skip: { verb: "Skip", placeholder: "Optional: why skip this?" },
   blocked: { verb: "Mark blocked", placeholder: "What's blocking this?", destructive: true },
   note: { verb: "Save note", placeholder: "Add a note to the timeline…" },
@@ -34,8 +38,8 @@ export function TaskActionForm({
 }) {
   const meta = ACTION_META[action];
   return (
-    <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="flex-1 space-y-3 px-5 py-4">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
         <button
           type="button"
           onClick={onBack}

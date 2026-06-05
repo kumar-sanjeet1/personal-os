@@ -1,5 +1,6 @@
 import {
   Ban,
+  BrainCircuit,
   CalendarClock,
   CheckCircle2,
   Clock3,
@@ -20,7 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { PRIORITY_STYLES } from "@/lib/tokens";
-import type { TaskAction } from "@/types/domain";
+import type { ProposalChange, Task, TaskAction } from "@/types/domain";
 import { useUiStore } from "@/store/uiStore";
 import {
   useTask,
@@ -38,7 +39,7 @@ import { TaskActionForm } from "@/components/shared/TaskActionForm";
 
 const ACTIONS: { action: TaskAction; label: string; icon: LucideIcon }[] = [
   { action: "complete", label: "Complete", icon: CheckCircle2 },
-  { action: "postpone", label: "Postpone", icon: CalendarClock },
+  { action: "postpone", label: "Brain", icon: BrainCircuit },
   { action: "blocked", label: "Blocked", icon: Ban },
   { action: "note", label: "Note", icon: MessageSquareText },
   { action: "skip", label: "Skip", icon: SkipForward },
@@ -65,6 +66,67 @@ function formatEventTime(iso: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function fallbackSuggestionDueAt(task: Task): string {
+  const now = new Date();
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  tomorrow.setHours(17, 0, 0, 0);
+
+  if (!task.dueAt) return tomorrow.toISOString();
+
+  const currentDue = new Date(task.dueAt);
+  if (Number.isNaN(currentDue.getTime())) return tomorrow.toISOString();
+
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+  const dueStart = new Date(currentDue);
+  dueStart.setHours(0, 0, 0, 0);
+
+  if (dueStart.getTime() <= todayStart.getTime()) {
+    tomorrow.setHours(currentDue.getHours(), currentDue.getMinutes(), 0, 0);
+    return tomorrow.toISOString();
+  }
+
+  currentDue.setDate(currentDue.getDate() + 1);
+  return currentDue.toISOString();
+}
+
+function formatSuggestionDueAt(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function buildSuggestionChanges(task: Task, dueAt: string, label?: string, status?: Task["status"]): ProposalChange[] {
+  return [
+    {
+      type: "task_patch",
+      taskId: task.id,
+      label: label || `Move task to ${formatSuggestionDueAt(dueAt)}`,
+      patch: { dueAt, status },
+    },
+  ];
+}
+
+function hasScheduleIntent(note?: string): boolean {
+  if (!note) return true;
+  return /\b(postpone|reschedule|re[-\s]?schedule|move|delay|defer|tomorrow|today|next|later|due|time|slot|morning|afternoon|evening|night|\d{1,2}\s*(am|pm))\b/i.test(
+    note,
+  );
+}
+
+function shouldReactivateTask(task: Task, note?: string): boolean {
+  if (task.status === "skipped") return true;
+  if (task.status === "blocked") {
+    return /\b(unblock|unblocked|resume|restart|not blocked|no longer blocked|clear blocker)\b/i.test(note ?? "");
+  }
+  return false;
 }
 
 export function TaskDetailSheet() {
@@ -121,29 +183,80 @@ export function TaskDetailSheet() {
           toast.success("Note added to the timeline.");
           break;
         case "postpone": {
-          // Ask the Brain for a recovery-aware reschedule; fall back to a generic
-          // proposal when the AI server is offline so the action never blocks.
+          // Ask the Brain for a task-aware suggestion; fall back to a concrete
+          // tomorrow patch so this path still creates an actionable approval card.
+          const fallbackDueAt = fallbackSuggestionDueAt(task);
+          const scheduleIntent = hasScheduleIntent(note);
           let proposal = {
-            title: `Reschedule: ${task.title}`,
+            title: `Suggestion: ${task.title}`,
             reason: note ?? "Requested from the task sheet.",
-            changes: ["Propose a new time for this task"],
+            changes: scheduleIntent
+              ? buildSuggestionChanges(
+                  task,
+                  fallbackDueAt,
+                  undefined,
+                  shouldReactivateTask(task, note) ? "todo" : undefined,
+                )
+              : ([
+                  {
+                    type: "task_patch",
+                    taskId: task.id,
+                    label: "Add this context to the task details",
+                    patch: {
+                      description: [task.description, note].filter(Boolean).join("\n\n"),
+                    },
+                  },
+                ] satisfies ProposalChange[]),
           };
           if (brainConfigured) {
             try {
               const r = await fetchReschedule(
-                { id: task.id, title: task.title, area: task.area, due: task.due, project: task.project },
+                {
+                  id: task.id,
+                  title: task.title,
+                  description: task.description,
+                  status: task.status,
+                  priority: task.priority,
+                  area: task.area,
+                  due: task.due,
+                  dueAt: task.dueAt,
+                  project: task.project,
+                  stream: task.stream,
+                },
                 note ?? "",
                 context,
               );
-              if (r?.changes?.length) {
-                proposal = { title: r.title, reason: r.reason, changes: r.changes };
+              const patch = r.taskPatch ?? (r.dueAt ? { dueAt: r.dueAt } : null);
+              if (patch || r?.changes?.length) {
+                const patchDueAt = patch?.dueAt ?? r.dueAt ?? (scheduleIntent ? fallbackDueAt : undefined);
+                const patchStatus = patch?.status ?? (patchDueAt && shouldReactivateTask(task, note) ? "todo" : undefined);
+                const structuredChange: ProposalChange = {
+                  type: "task_patch",
+                  taskId: task.id,
+                  label:
+                    r.changes?.[0] ??
+                    (patchDueAt ? `Update task to ${formatSuggestionDueAt(patchDueAt)}` : "Apply Brain task refinement"),
+                  patch: {
+                    title: patch?.title,
+                    description: patch?.description,
+                    status: patchStatus,
+                    priority: patch?.priority,
+                    dueAt: patchDueAt,
+                    tags: patch?.tags,
+                  },
+                };
+                proposal = {
+                  title: r.title || `Suggestion: ${task.title}`,
+                  reason: r.reason || note || "Brain suggested a task update.",
+                  changes: [structuredChange, ...(r.changes ?? []).slice(1)],
+                };
               }
             } catch {
               // Brain offline — keep the generic proposal.
             }
           }
           await createProposal.mutateAsync(proposal);
-          toast.success("Reschedule proposed. Review it in Brain Inbox.");
+          toast.success("Brain suggestion created. Review it in Brain Inbox.");
           break;
         }
       }
@@ -155,7 +268,7 @@ export function TaskDetailSheet() {
 
   return (
     <Sheet open={open} onOpenChange={(next) => !next && closeSheet()}>
-      <SheetContent side="bottom" className="max-h-[88svh] p-0" hideClose>
+      <SheetContent side="bottom" className="h-[88svh] max-h-[88svh] min-h-0 p-0" hideClose>
         {isLoading || !task ? (
           <div className="space-y-3 p-5">
             <Skeleton className="h-6 w-2/3" />
@@ -197,7 +310,7 @@ export function TaskDetailSheet() {
               </div>
             </div>
 
-            <ScrollArea className="flex-1">
+            <ScrollArea className="min-h-0 flex-1">
               <div className="space-y-4 px-5 py-4">
                 <div className="grid grid-cols-2 gap-2">
                   {task.project && <MetaRow icon={Layers} label="Project" value={task.project} />}
