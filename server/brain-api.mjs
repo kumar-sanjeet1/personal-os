@@ -526,12 +526,13 @@ function supabaseRepo() {
           appliedStructuredChange = true;
           const rawPatch = change.patch || {};
           const patch = {};
-          if (rawPatch.title !== undefined) patch.title = rawPatch.title;
+          if (typeof rawPatch.title === "string" && rawPatch.title.trim()) patch.title = rawPatch.title.trim();
           if (rawPatch.description !== undefined) patch.description = rawPatch.description;
           if (rawPatch.status !== undefined) {
-            patch.status = rawPatch.status === "progress" ? "in_progress" : rawPatch.status;
+            if (rawPatch.status === "progress" || rawPatch.status === "in_progress") patch.status = "in_progress";
+            else if (["todo", "done", "blocked", "skipped"].includes(rawPatch.status)) patch.status = rawPatch.status;
           }
-          if (rawPatch.priority !== undefined) patch.priority = rawPatch.priority;
+          if (typeof rawPatch.priority === "string") patch.priority = rawPatch.priority.toLowerCase();
           if (rawPatch.dueAt !== undefined || rawPatch.due_at !== undefined) {
             patch.due_at = rawPatch.dueAt ?? rawPatch.due_at;
           }

@@ -12,6 +12,7 @@ import {
   Timer,
   UserRound,
 } from "lucide-react";
+import { useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -129,7 +130,13 @@ function shouldReactivateTask(task: Task, note?: string): boolean {
   return false;
 }
 
+function isPriority(value: unknown): value is Task["priority"] {
+  return value === "High" || value === "Medium" || value === "Low";
+}
+
 export function TaskDetailSheet() {
+  const submitLock = useRef(false);
+  const [localSubmitting, setLocalSubmitting] = useState(false);
   const selectedTaskId = useUiStore((s) => s.selectedTaskId);
   const sheetView = useUiStore((s) => s.sheetView);
   const activeAction = useUiStore((s) => s.activeAction);
@@ -151,6 +158,7 @@ export function TaskDetailSheet() {
 
   const open = !!selectedTaskId;
   const submitting =
+    localSubmitting ||
     complete.isPending ||
     block.isPending ||
     skip.isPending ||
@@ -159,6 +167,9 @@ export function TaskDetailSheet() {
 
   async function handleSubmit() {
     if (!task || !activeAction) return;
+    if (submitLock.current) return;
+    submitLock.current = true;
+    setLocalSubmitting(true);
     const note = actionNote.trim() || undefined;
     try {
       switch (activeAction) {
@@ -183,6 +194,10 @@ export function TaskDetailSheet() {
           toast.success("Note added to the timeline.");
           break;
         case "postpone": {
+          if (!note) {
+            toast.error("Tell Brain what to adjust first.");
+            return;
+          }
           // Ask the Brain for a task-aware suggestion; fall back to a concrete
           // tomorrow patch so this path still creates an actionable approval card.
           const fallbackDueAt = fallbackSuggestionDueAt(task);
@@ -230,20 +245,20 @@ export function TaskDetailSheet() {
               if (patch || r?.changes?.length) {
                 const patchDueAt = patch?.dueAt ?? r.dueAt ?? (scheduleIntent ? fallbackDueAt : undefined);
                 const patchStatus = patch?.status ?? (patchDueAt && shouldReactivateTask(task, note) ? "todo" : undefined);
+                const structuredPatch: Extract<ProposalChange, { type: "task_patch" }>["patch"] = {};
+                if (typeof patch?.title === "string" && patch.title.trim()) structuredPatch.title = patch.title.trim();
+                if (typeof patch?.description === "string") structuredPatch.description = patch.description;
+                if (patchStatus) structuredPatch.status = patchStatus;
+                if (isPriority(patch?.priority)) structuredPatch.priority = patch.priority;
+                if (patchDueAt !== undefined) structuredPatch.dueAt = patchDueAt;
+                if (Array.isArray(patch?.tags)) structuredPatch.tags = patch.tags;
                 const structuredChange: ProposalChange = {
                   type: "task_patch",
                   taskId: task.id,
                   label:
                     r.changes?.[0] ??
                     (patchDueAt ? `Update task to ${formatSuggestionDueAt(patchDueAt)}` : "Apply Brain task refinement"),
-                  patch: {
-                    title: patch?.title,
-                    description: patch?.description,
-                    status: patchStatus,
-                    priority: patch?.priority,
-                    dueAt: patchDueAt,
-                    tags: patch?.tags,
-                  },
+                  patch: structuredPatch,
                 };
                 proposal = {
                   title: r.title || `Suggestion: ${task.title}`,
@@ -263,6 +278,9 @@ export function TaskDetailSheet() {
       closeSheet();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Action failed.");
+    } finally {
+      submitLock.current = false;
+      setLocalSubmitting(false);
     }
   }
 

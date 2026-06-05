@@ -6,13 +6,15 @@ import type { Task, TaskAction } from "@/types/domain";
 
 const ACTION_META: Record<
   TaskAction,
-  { verb: string; placeholder: string; destructive?: boolean }
+  { verb: string; pendingVerb?: string; placeholder: string; destructive?: boolean; requiresNote?: boolean }
 > = {
   complete: { verb: "Complete", placeholder: "Optional: what was the outcome?" },
   postpone: {
     verb: "Create suggestion",
+    pendingVerb: "Asking Brain…",
     placeholder:
       "Tell Brain what to adjust: postpone, improve title/details, change priority, add context, or reshape this task.",
+    requiresNote: true,
   },
   skip: { verb: "Skip", placeholder: "Optional: why skip this?" },
   blocked: { verb: "Mark blocked", placeholder: "What's blocking this?", destructive: true },
@@ -37,6 +39,7 @@ export function TaskActionForm({
   submitting: boolean;
 }) {
   const meta = ACTION_META[action];
+  const disabled = submitting || (meta.requiresNote && !note.trim());
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
@@ -58,6 +61,11 @@ export function TaskActionForm({
           placeholder={meta.placeholder}
           className="min-h-[120px]"
         />
+        {meta.requiresNote && !note.trim() && (
+          <p className="text-xs text-muted-foreground">
+            Add a short instruction so Brain can make a useful, specific proposal.
+          </p>
+        )}
       </div>
       <div className="sticky bottom-0 flex gap-2 border-t bg-card/95 px-5 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur">
         <Button variant="outline" className="flex-1" onClick={onBack} disabled={submitting}>
@@ -67,9 +75,9 @@ export function TaskActionForm({
           variant={meta.destructive ? "destructive" : "default"}
           className="flex-1"
           onClick={onSubmit}
-          disabled={submitting}
+          disabled={disabled}
         >
-          {submitting ? "Saving…" : meta.verb}
+          {submitting ? (meta.pendingVerb ?? "Saving…") : meta.verb}
         </Button>
       </div>
     </div>

@@ -54,13 +54,13 @@ function statusForDb(status: unknown): TaskStatusDB | undefined {
 
 function taskPatchForDb(change: TaskPatchChange) {
   const patch: TaskUpdate = { updated_at: new Date().toISOString() };
-  if (change.patch.title !== undefined) patch.title = change.patch.title;
+  if (typeof change.patch.title === "string" && change.patch.title.trim()) patch.title = change.patch.title.trim();
   if (change.patch.description !== undefined) patch.description = change.patch.description;
   if (change.patch.status !== undefined) patch.status = statusForDb(change.patch.status);
-  if (change.patch.priority !== undefined) patch.priority = uiPriorityToDb(change.patch.priority);
+  if (change.patch.priority !== undefined && change.patch.priority !== null) patch.priority = uiPriorityToDb(change.patch.priority);
   if (change.patch.dueAt !== undefined) patch.due_at = change.patch.dueAt;
   if (change.patch.due_at !== undefined) patch.due_at = change.patch.due_at;
-  if (change.patch.tags !== undefined) patch.tags = change.patch.tags;
+  if (Array.isArray(change.patch.tags)) patch.tags = change.patch.tags;
   Object.keys(patch).forEach((key) => {
     if (patch[key as keyof TaskUpdate] === undefined) delete patch[key as keyof TaskUpdate];
   });
