@@ -175,6 +175,27 @@ create table brain_proposals (
   created_at timestamptz not null default now()
 );
 
+create table coach_notifications (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id),
+  kind text not null,
+  title text not null,
+  body text,
+  severity text not null default 'info' check (severity in ('info', 'warning', 'urgent', 'success')),
+  status text not null default 'unread' check (status in ('unread', 'read', 'dismissed')),
+  area text,
+  entity_type text,
+  entity_id uuid,
+  action_url text,
+  fingerprint text not null,
+  metadata jsonb not null default '{}',
+  due_at timestamptz,
+  expires_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (owner_id, fingerprint)
+);
+
 alter table areas enable row level security;
 alter table streams enable row level security;
 alter table people enable row level security;
@@ -189,6 +210,7 @@ alter table decisions enable row level security;
 alter table task_events enable row level security;
 alter table reviews enable row level security;
 alter table brain_proposals enable row level security;
+alter table coach_notifications enable row level security;
 
 do $$
 declare
@@ -196,7 +218,8 @@ declare
 begin
   foreach table_name in array array[
     'areas', 'streams', 'people', 'projects', 'goals', 'milestones', 'tasks',
-    'habits', 'habit_logs', 'notes', 'decisions', 'task_events', 'reviews', 'brain_proposals'
+    'habits', 'habit_logs', 'notes', 'decisions', 'task_events', 'reviews', 'brain_proposals',
+    'coach_notifications'
   ]
   loop
     execute format(
@@ -211,3 +234,5 @@ create index projects_embedding_idx on projects using hnsw (embedding vector_cos
 create index notes_embedding_idx on notes using hnsw (embedding vector_cosine_ops);
 create index decisions_embedding_idx on decisions using hnsw (embedding vector_cosine_ops);
 create index task_events_task_created_idx on task_events (task_id, created_at desc);
+create index coach_notifications_owner_status_idx on coach_notifications (owner_id, status, created_at desc);
+create index coach_notifications_due_idx on coach_notifications (owner_id, due_at) where due_at is not null;

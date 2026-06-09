@@ -57,6 +57,28 @@ export type Proposal = {
   status: "pending" | "approved" | "rejected";
 };
 
+export type CoachNotificationSeverity = "info" | "warning" | "urgent" | "success";
+export type CoachNotificationStatus = "unread" | "read" | "dismissed";
+
+export type CoachNotification = {
+  id: string;
+  kind: string;
+  title: string;
+  body: string | null;
+  severity: CoachNotificationSeverity;
+  status: CoachNotificationStatus;
+  area: string | null;
+  entityType: string | null;
+  entityId: string | null;
+  actionUrl: string | null;
+  fingerprint: string;
+  metadata: Record<string, unknown>;
+  dueAt: string | null;
+  expiresAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type ProposalChange =
   | string
   | {

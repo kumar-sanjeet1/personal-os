@@ -244,6 +244,28 @@ Start deterministic constraints before adding sophisticated AI scheduling:
 - workout recovery windows
 - repeated-postponement detection
 
+## 6.1 Orbit Coach Layer
+
+Orbit Coach is the proactive layer that makes the system useful without waiting
+for the owner to chat every time. Its first version is deterministic:
+
+- create persistent `coach_notifications`
+- surface due-soon and overdue tasks
+- surface delegated follow-ups
+- surface pending Brain proposals
+- detect goals without an active next action
+- auto-create one low-risk weekly goal check-in task when a goal has no active
+  task
+
+Coach uses fingerprints to avoid duplicate notification spam. Low-risk routine
+work, such as weekly progress check-ins, may be created automatically. Planning
+mutations such as reschedules, priority changes, and deletions still go through
+Brain proposals and owner approval.
+
+The PWA can run Coach on Home load and through a manual Run button. The next
+production step is to run the same rules from an OpenClaw cron/systemd timer so
+notifications and check-in tasks are generated even when the app is closed.
+
 ## 7. UI Scaling Rules
 
 As data grows, preserve hierarchy and progressive disclosure:

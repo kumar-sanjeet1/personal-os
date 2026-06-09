@@ -19,6 +19,7 @@ import type {
   WorkoutSetRow,
   GoalPlanRow,
   GoalPlanRevisionRow,
+  CoachNotificationRow,
 } from "@/types/database";
 import type {
   Task,
@@ -39,6 +40,9 @@ import type {
   GoalPlan,
   GoalPlanRevision,
   ProposalChange,
+  CoachNotification,
+  CoachNotificationSeverity,
+  CoachNotificationStatus,
 } from "@/types/domain";
 import { formatDue, formatTime, formatEffort } from "@/lib/dateUtils";
 
@@ -222,6 +226,39 @@ export function dbProposalToUi(row: ProposalRow): Proposal {
     reason: row.reason,
     changes,
     status: row.status,
+  };
+}
+
+function coachSeverity(value: string): CoachNotificationSeverity {
+  return value === "urgent" || value === "warning" || value === "success" ? value : "info";
+}
+
+function coachStatus(value: string): CoachNotificationStatus {
+  return value === "read" || value === "dismissed" ? value : "unread";
+}
+
+export function dbCoachNotificationToUi(row: CoachNotificationRow): CoachNotification {
+  const metadata =
+    row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata)
+      ? (row.metadata as Record<string, unknown>)
+      : {};
+  return {
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    body: row.body,
+    severity: coachSeverity(row.severity),
+    status: coachStatus(row.status),
+    area: row.area,
+    entityType: row.entity_type,
+    entityId: row.entity_id,
+    actionUrl: row.action_url,
+    fingerprint: row.fingerprint,
+    metadata,
+    dueAt: row.due_at,
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 

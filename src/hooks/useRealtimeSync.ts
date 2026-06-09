@@ -26,6 +26,7 @@ const TABLE_KEYS: Record<string, QueryKey[]> = {
   notes: [["notes"]],
   reviews: [["reviews"]],
   brain_proposals: [["brain_proposals"]],
+  coach_notifications: [["coach_notifications"]],
 };
 
 /** Subscribe once (in AppShell) to push-sync every entity from Supabase. */

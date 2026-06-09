@@ -100,6 +100,12 @@ export interface Database {
         Update: { id?: string; owner_id?: string; title?: string; reason?: string; changes?: Json; status?: ProposalStatusDB; source?: SourceChannel; decided_at?: string | null; created_at?: string };
         Relationships: [];
       };
+      coach_notifications: {
+        Row: { id: string; owner_id: string; kind: string; title: string; body: string | null; severity: string; status: string; area: string | null; entity_type: string | null; entity_id: string | null; action_url: string | null; fingerprint: string; metadata: Json; due_at: string | null; expires_at: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; kind: string; title: string; body?: string | null; severity?: string; status?: string; area?: string | null; entity_type?: string | null; entity_id?: string | null; action_url?: string | null; fingerprint: string; metadata?: Json; due_at?: string | null; expires_at?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; kind?: string; title?: string; body?: string | null; severity?: string; status?: string; area?: string | null; entity_type?: string | null; entity_id?: string | null; action_url?: string | null; fingerprint?: string; metadata?: Json; due_at?: string | null; expires_at?: string | null; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
       exercises: {
         Row: { id: string; owner_id: string; name: string; muscle_group: string | null; created_at: string };
         Insert: { id?: string; owner_id: string; name: string; muscle_group?: string | null; created_at?: string };
@@ -157,6 +163,8 @@ export type PersonRow = Database["public"]["Tables"]["people"]["Row"];
 export type NoteRow = Database["public"]["Tables"]["notes"]["Row"];
 export type ReviewRow = Database["public"]["Tables"]["reviews"]["Row"];
 export type ProposalRow = Database["public"]["Tables"]["brain_proposals"]["Row"];
+export type CoachNotificationRow = Database["public"]["Tables"]["coach_notifications"]["Row"];
+export type CoachNotificationInsert = Database["public"]["Tables"]["coach_notifications"]["Insert"];
 export type AreaRow = Database["public"]["Tables"]["areas"]["Row"];
 export type MilestoneRow = Database["public"]["Tables"]["milestones"]["Row"];
 export type ExerciseRow = Database["public"]["Tables"]["exercises"]["Row"];
