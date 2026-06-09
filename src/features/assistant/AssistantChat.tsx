@@ -3,7 +3,7 @@ import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
 import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk";
-import { Sparkles, WifiOff } from "lucide-react";
+import { BrainCircuit, Sparkles, WifiOff, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -66,6 +66,8 @@ function persistChatMessages(messages: OrbitChatMessage[]) {
 export function AssistantChat() {
   const open = useUiStore((s) => s.assistantOpen);
   const close = useUiStore((s) => s.closeAssistant);
+  const reference = useUiStore((s) => s.assistantReference);
+  const clearReference = useUiStore((s) => s.clearAssistantReference);
   const context = useBrainContext();
   const contextRef = useRef(context);
   contextRef.current = context;
@@ -119,6 +121,8 @@ export function AssistantChat() {
         className="flex w-full flex-col p-0 sm:max-w-md"
         style={keyboardInset ? { paddingBottom: keyboardInset } : undefined}
         hideClose
+        swipeToClose
+        onSwipeClose={close}
       >
         <div className="flex items-center justify-between gap-2 border-b px-5 py-4">
           <div className="min-w-0">
@@ -136,6 +140,21 @@ export function AssistantChat() {
               <Badge variant="neutral" className="text-[10px]">
                 {todayCount} today
               </Badge>
+              {reference && (
+                <button
+                  type="button"
+                  onClick={clearReference}
+                  className="inline-flex max-w-[190px] items-center gap-1 rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-orbit-primary"
+                  aria-label={`Clear ${reference.name} chat reference`}
+                  title="Clear chat reference"
+                >
+                  <BrainCircuit className="h-3 w-3 shrink-0" aria-hidden />
+                  <span className="truncate">
+                    {reference.kind}: {reference.name}
+                  </span>
+                  <X className="h-3 w-3 shrink-0" aria-hidden />
+                </button>
+              )}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">

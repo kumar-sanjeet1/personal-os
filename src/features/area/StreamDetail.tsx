@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/shared/EmptyState";
 import { SectionHeader } from "@/components/shared/SectionHeader";
 import { TaskCard } from "@/components/shared/TaskCard";
 import { TaskListSkeleton } from "@/components/shared/TaskCardSkeleton";
+import { ContextBrainButton } from "@/features/assistant/ContextBrainButton";
 import { ProjectTile } from "@/features/area/ProjectTile";
 import { GoalProgressRow } from "@/features/area/GoalProgressRow";
 import { GymTab } from "@/features/personal/GymTab";
@@ -77,16 +78,27 @@ export function StreamDetail({ area }: { area: "work" | "personal" }) {
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Header */}
-      <div className="flex items-center gap-3">
-        <Link
-          to={base}
-          className="text-sm text-muted-foreground hover:text-foreground transition-colors"
-        >
-          ← {area === "work" ? "Work" : "Personal"}
-        </Link>
-        <h1 className={`text-xl font-semibold tracking-tight ${streamAccent(stream.name)}`}>
-          {stream.name}
-        </h1>
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <Link
+            to={base}
+            className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+          >
+            ← {area === "work" ? "Work" : "Personal"}
+          </Link>
+          <h1 className={`truncate text-xl font-semibold tracking-tight ${streamAccent(stream.name)}`}>
+            {stream.name}
+          </h1>
+        </div>
+        <ContextBrainButton
+          reference={{
+            kind: "stream",
+            id: stream.id,
+            name: stream.name,
+            area,
+            streamId: stream.id,
+          }}
+        />
       </div>
 
       {/* Projects section */}
@@ -103,6 +115,7 @@ export function StreamDetail({ area }: { area: "work" | "personal" }) {
                 activeCount={projectActiveCount(project.id)}
                 progress={projectProgress(project.id)}
                 to={`${base}/${streamId}/${project.id}`}
+                area={area}
               />
             ))}
           </div>

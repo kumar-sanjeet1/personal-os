@@ -10,7 +10,7 @@ export function MoreSheet({ open, onClose }: { open: boolean; onClose: () => voi
 
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
-      <SheetContent side="bottom" className="max-h-[70svh]" hideClose>
+      <SheetContent side="bottom" className="max-h-[70svh]" hideClose swipeToClose onSwipeClose={onClose}>
         <div className="border-b px-5 py-4">
           <h2 className="text-base font-semibold text-foreground">More</h2>
         </div>

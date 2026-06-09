@@ -28,7 +28,7 @@ export function TopBar() {
           size="icon"
           className="rounded-full"
           aria-label="Open Brain chat"
-          onClick={openChat}
+          onClick={() => openChat()}
         >
           <Sparkles className="h-4 w-4" />
         </Button>

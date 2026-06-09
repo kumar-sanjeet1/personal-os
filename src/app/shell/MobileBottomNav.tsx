@@ -1,5 +1,5 @@
 import { NavLink } from "react-router-dom";
-import { BriefcaseBusiness, LayoutDashboard, MoreHorizontal, Plus, UserRound } from "lucide-react";
+import { BrainCircuit, BriefcaseBusiness, LayoutDashboard, MoreHorizontal, UserRound } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -34,7 +34,7 @@ function NavSlot({
 }
 
 export function MobileBottomNav({ onOpenMore }: { onOpenMore: () => void }) {
-  const openCapture = useUiStore((s) => s.openCapture);
+  const openChat = useUiStore((s) => s.openChat);
 
   return (
     <nav className="fixed inset-x-0 bottom-0 z-30 flex items-end justify-around border-t bg-card/95 px-2 pb-[calc(0.4rem+env(safe-area-inset-bottom))] pt-1.5 backdrop-blur lg:hidden">
@@ -43,11 +43,11 @@ export function MobileBottomNav({ onOpenMore }: { onOpenMore: () => void }) {
 
       <button
         type="button"
-        onClick={openCapture}
-        aria-label="Quick capture"
+        onClick={() => openChat()}
+        aria-label="Open Orbit Brain"
         className="-mt-5 flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg ring-4 ring-background"
       >
-        <Plus className="h-6 w-6" />
+        <BrainCircuit className="h-6 w-6" />
       </button>
 
       <NavSlot to="/personal" label="Personal" icon={UserRound} />

@@ -80,7 +80,13 @@ export function LogWorkoutSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="max-h-[92svh] p-0" hideClose>
+      <SheetContent
+        side="bottom"
+        className="max-h-[92svh] p-0"
+        hideClose
+        swipeToClose
+        onSwipeClose={() => onOpenChange(false)}
+      >
         <div className="flex items-center justify-between border-b px-5 py-4">
           <div>
             <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">

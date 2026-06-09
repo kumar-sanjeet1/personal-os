@@ -9,6 +9,7 @@ import { useTasks } from "@/hooks/useTasks";
 import { useExercises, useExercisePerformances } from "@/hooks/useWorkouts";
 import { isOverdue, isToday, isTomorrow, localIsoDate } from "@/lib/dateUtils";
 import type { Task } from "@/types/domain";
+import { useUiStore } from "@/store/uiStore";
 
 /**
  * Assemble the context the Brain server needs to map names → real ids and reason
@@ -16,6 +17,7 @@ import type { Task } from "@/types/domain";
  * so this adds no meaningful cost. Sent with every assistant request.
  */
 export function useBrainContext(): BrainContext {
+  const focusedReference = useUiStore((s) => s.assistantReference);
   const streams = useStreams();
   const projects = useProjects();
   const goals = useGoals();
@@ -28,6 +30,23 @@ export function useBrainContext(): BrainContext {
     () => {
       const allTasks = tasks.data ?? [];
       const openTasks = allTasks.filter((task) => !["done", "skipped"].includes(task.status));
+      const focusedTasks = focusedReference
+        ? allTasks.filter((task) => {
+            if (focusedReference.kind === "stream") return task.streamId === focusedReference.id;
+            if (focusedReference.kind === "project") return task.projectId === focusedReference.id;
+            if (focusedReference.kind === "task") return task.id === focusedReference.id;
+            if (focusedReference.kind === "goal") return task.goalId === focusedReference.id;
+            return false;
+          })
+        : [];
+      const focusedGoals = focusedReference
+        ? (goals.data ?? []).filter((goal) => {
+            if (focusedReference.kind === "stream") return goal.streamId === focusedReference.id;
+            if (focusedReference.kind === "project") return goal.projectId === focusedReference.id;
+            if (focusedReference.kind === "goal") return goal.id === focusedReference.id;
+            return false;
+          })
+        : [];
       const toTaskContext = (task: Task) => ({
         id: task.id,
         title: task.title,
@@ -55,6 +74,7 @@ export function useBrainContext(): BrainContext {
         today: localIsoDate(),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+        focusedReference,
         sourceStatus: {
           tasksLoaded: tasks.isSuccess,
           streamsLoaded: streams.isSuccess,
@@ -91,9 +111,21 @@ export function useBrainContext(): BrainContext {
         todayTasks: openTasks.filter((task) => isToday(task.dueAt)).slice(0, 30).map(toTaskContext),
         tomorrowTasks: openTasks.filter((task) => isTomorrow(task.dueAt)).slice(0, 30).map(toTaskContext),
         openTasks: openTasks.slice(0, 60).map(toTaskContext),
+        focusedTasks: focusedTasks.slice(0, 60).map(toTaskContext),
+        focusedGoals: focusedGoals.slice(0, 30).map((g) => ({
+          id: g.id,
+          title: g.title,
+          area: String(g.area),
+          streamId: g.streamId,
+          projectId: g.projectId,
+          metric: g.metric,
+          targetValue: g.targetValue,
+          targetDate: g.targetDate,
+        })),
       };
     },
     [
+      focusedReference,
       streams.data,
       streams.isSuccess,
       projects.data,

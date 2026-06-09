@@ -5,6 +5,7 @@
  */
 import type { TaskArea, TaskPriority } from "@/types/domain";
 import type { UIMessage } from "ai";
+import type { AssistantReference } from "@/store/uiStore";
 
 export type AssistantRole = "user" | "assistant";
 
@@ -104,6 +105,7 @@ export type BrainContext = {
   today: string;
   timeZone?: string;
   timezoneOffsetMinutes?: number;
+  focusedReference?: AssistantReference | null;
   sourceStatus?: {
     tasksLoaded: boolean;
     streamsLoaded: boolean;
@@ -159,4 +161,6 @@ export type BrainContext = {
   todayTasks?: BrainContext["recentTasks"];
   tomorrowTasks?: BrainContext["recentTasks"];
   openTasks?: BrainContext["recentTasks"];
+  focusedTasks?: BrainContext["recentTasks"];
+  focusedGoals?: BrainContext["goals"];
 };

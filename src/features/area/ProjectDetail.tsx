@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/shared/EmptyState";
 import { SectionHeader } from "@/components/shared/SectionHeader";
 import { TaskCard } from "@/components/shared/TaskCard";
 import { TaskListSkeleton } from "@/components/shared/TaskCardSkeleton";
+import { ContextBrainButton } from "@/features/assistant/ContextBrainButton";
 import { StatStrip } from "@/features/area/StatStrip";
 import { GoalProgressRow } from "@/features/area/GoalProgressRow";
 import { ActivityTimeline } from "@/features/area/ActivityTimeline";
@@ -114,13 +115,27 @@ export function ProjectDetail({ area }: { area: "work" | "personal" }) {
       {/* Project card */}
       <Card>
         <CardContent className="pt-4 space-y-1.5">
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg font-semibold tracking-tight text-foreground">
-              {project.name}
-            </h1>
-            {project.health && (
-              <Badge variant={healthVariant}>{project.health}</Badge>
-            )}
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg font-semibold tracking-tight text-foreground">
+                  {project.name}
+                </h1>
+                {project.health && (
+                  <Badge variant={healthVariant}>{project.health}</Badge>
+                )}
+              </div>
+            </div>
+            <ContextBrainButton
+              reference={{
+                kind: "project",
+                id: project.id,
+                name: project.name,
+                area,
+                streamId: project.streamId,
+                projectId: project.id,
+              }}
+            />
           </div>
           {project.objective && (
             <p className="text-sm text-muted-foreground">

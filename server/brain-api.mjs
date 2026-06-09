@@ -1301,6 +1301,7 @@ const CHAT_SYSTEM = `You are Orbit, a warm, concise productivity assistant for a
 How to respond:
 - Reply like a thoughtful chief-of-staff: conversational, specific, and brief. Plain text with light markdown (bold, lists, short code) is welcome. Never sound like a form or a status dump.
 - Treat CONTEXT from the Orbit PWA as the current source of truth for tasks, goals, projects, habits, workouts, and people. OpenClaw memory is background; if it conflicts with CONTEXT, CONTEXT wins.
+- If CONTEXT.focusedReference is present, the owner opened chat from that stream/project/task/goal. Use it as the default scope for discussion and drafts. For new tasks/goals, prefer its streamId/projectId when present unless the owner clearly names a different stream or project. Use CONTEXT.focusedTasks and CONTEXT.focusedGoals first when answering "this", "here", "for this project", "what next", or planning questions.
 - HINTS are server-computed shortcuts (a likely duplicate, a likely referenced task, a parsed time). Use them to decide, but always phrase the reply in your own words — never echo a hint verbatim.
 
 Answering questions:
@@ -1584,11 +1585,12 @@ async function handleAiChat(body) {
     tool: ORBIT_RESPOND_TOOL,
   });
   const fallbackTask = fallbackTaskDraft(latestMessage, body.context);
-  const taskDrafts = input.task_drafts ?? [];
+  const taskDrafts = normalizeScopedDrafts(input.task_drafts ?? [], body.context, { allowGoalId: true });
   const taskUpdateDrafts = normalizeTaskUpdateDrafts(input.task_update_drafts ?? [], body.context, hints);
   const workoutDrafts = input.workout_drafts ?? [];
   const rawGoalDrafts = input.goal_drafts ?? [];
-  const goalDrafts = rawGoalDrafts.filter((draft) => !findGoalDuplicate(draft?.title, body.context));
+  const goalDrafts = normalizeScopedDrafts(rawGoalDrafts, body.context)
+    .filter((draft) => !findGoalDuplicate(draft?.title, body.context));
   const rescheduleDrafts = input.reschedule_drafts ?? [];
   const drafts = {
     tasks: taskDrafts.length || !fallbackTask ? taskDrafts : [fallbackTask],
@@ -1601,6 +1603,34 @@ async function handleAiChat(body) {
     reply: safeDraftReply(input.reply || "", drafts, !!fallbackTask, rawGoalDrafts.length > goalDrafts.length),
     drafts,
   };
+}
+
+function normalizeScopedDrafts(drafts, context, options = {}) {
+  const focus = context?.focusedReference;
+  if (!focus || !Array.isArray(drafts)) return Array.isArray(drafts) ? drafts : [];
+  return drafts.map((draft) => {
+    if (!draft || typeof draft !== "object") return draft;
+    if (focus.kind === "project") {
+      return {
+        ...draft,
+        streamId: draft.streamId ?? focus.streamId ?? null,
+        projectId: draft.projectId ?? focus.projectId ?? focus.id,
+      };
+    }
+    if (focus.kind === "stream") {
+      return {
+        ...draft,
+        streamId: draft.streamId ?? focus.streamId ?? focus.id,
+      };
+    }
+    if (options.allowGoalId && focus.kind === "goal") {
+      return {
+        ...draft,
+        goalId: draft.goalId ?? focus.id,
+      };
+    }
+    return draft;
+  });
 }
 
 function normalizeTaskUpdateDrafts(drafts, context, hints) {

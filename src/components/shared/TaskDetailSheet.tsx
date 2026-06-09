@@ -286,7 +286,13 @@ export function TaskDetailSheet() {
 
   return (
     <Sheet open={open} onOpenChange={(next) => !next && closeSheet()}>
-      <SheetContent side="bottom" className="h-[88svh] max-h-[88svh] min-h-0 p-0" hideClose>
+      <SheetContent
+        side="bottom"
+        className="h-[88svh] max-h-[88svh] min-h-0 p-0"
+        hideClose
+        swipeToClose
+        onSwipeClose={closeSheet}
+      >
         {isLoading || !task ? (
           <div className="space-y-3 p-5">
             <Skeleton className="h-6 w-2/3" />
