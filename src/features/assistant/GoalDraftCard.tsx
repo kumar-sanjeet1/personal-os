@@ -5,15 +5,25 @@ import { toast } from "sonner";
 
 import type { GoalDraft } from "@/types/assistant";
 import type { GoalCapturePayload } from "@/types/forms";
-import { useCreateGoal } from "@/hooks/useGoals";
+import { useCreateGoal, useGoals } from "@/hooks/useGoals";
 import { useUiStore } from "@/store/uiStore";
 import { Badge } from "@/components/ui/badge";
 import { Markdown } from "@/components/shared/Markdown";
 import { formatDue } from "@/lib/dateUtils";
 import { DraftCard, ResolvedCard } from "@/features/assistant/DraftCard";
 
+function normalizeGoalTitle(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\b(goal|target|plan|for|the|a|an|to|of)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function GoalDraftCard({ draft }: { draft: GoalDraft }) {
   const create = useCreateGoal();
+  const goals = useGoals();
   const navigate = useNavigate();
   const closeAssistant = useUiStore((s) => s.closeAssistant);
   const [state, setState] = useState<"draft" | "committed" | "dismissed">("draft");
@@ -21,10 +31,21 @@ export function GoalDraftCard({ draft }: { draft: GoalDraft }) {
 
   const title = draft.title.trim();
   const hasTarget = draft.targetValue != null && draft.metric;
+  const existingGoal = (goals.data ?? []).find((goal) => {
+    const current = normalizeGoalTitle(goal.title);
+    const next = normalizeGoalTitle(title);
+    return current.length > 3 && next.length > 3 && (current === next || current.includes(next) || next.includes(current));
+  });
 
   async function confirm() {
     if (!title) {
       toast.error("This goal draft has no title.");
+      return;
+    }
+    if (existingGoal) {
+      setCreatedId(existingGoal.id);
+      setState("committed");
+      toast.info("That goal already exists. I opened the existing goal instead of creating a duplicate.");
       return;
     }
     const payload: GoalCapturePayload = {
@@ -61,7 +82,7 @@ export function GoalDraftCard({ draft }: { draft: GoalDraft }) {
         icon={Check}
         tone="done"
         accent="green"
-        label={`Goal added: ${title}`}
+        label={`${existingGoal ? "Existing goal" : "Goal added"}: ${title}`}
         onOpen={open}
         openLabel="Open goal"
       />
@@ -97,6 +118,7 @@ export function GoalDraftCard({ draft }: { draft: GoalDraft }) {
         {draft.streamId && <Badge variant="neutral">Stream linked</Badge>}
         {draft.projectId && <Badge variant="neutral">Project linked</Badge>}
         {draft.planMd && <Badge variant="primary">Plan included</Badge>}
+        {existingGoal && <Badge variant="warning">Already exists</Badge>}
         {(draft.tags ?? []).slice(0, 3).map((tag) => (
           <Badge key={tag} variant="neutral">
             {tag}

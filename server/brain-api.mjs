@@ -403,8 +403,9 @@ function supabaseRepo() {
       .eq("id", id)
       .eq("owner_id", ownerId)
       .select(SB_TASK_SELECT)
-      .single();
+      .maybeSingle();
     if (error) throw new Error(error.message);
+    if (!data) return null;
     const after = sbRowToTask(data);
     await sbEvent(id, ownerId, eventType || "updated", note ?? changeNote ?? "Task updated", before, after, source);
     if (warnings.length) after.warnings = warnings;
@@ -1307,8 +1308,8 @@ Answering questions:
 
 Proposing drafts (call a tool only when the owner clearly wants to add/log/move something — one draft per distinct item):
 - create_task_draft — a NEW task. First check HINTS.possibleDuplicate and CONTEXT.recentTasks: if an active or completed task already covers it, do NOT create a draft; name the existing task (title, status, id) and suggest a note, reopen, or reschedule instead. Otherwise write a clear imperative title and a 1–3 sentence description (intent + definition of done). Set area "Work" for company stream/project work, else "Personal". Map streamId/projectId/goalId ONLY to ids present in CONTEXT, else null — never invent ids. Personal streams are valid: for gym/fitness/health/training tasks use the personal Health & Fitness stream id when present in CONTEXT.streams; for learning use Learning; for habits use Mindset & Habits. Infer priority, a due bucket (today/tomorrow/backlog) and effortMinutes when implied; set dueAt (ISO) only when a clock time is stated.
-- create_goal_draft — a NEW measurable outcome/goal. Use this when the owner says "goal", "target", "objective", "plan to", "I want to achieve", or asks to create a plan/roadmap. Map area, streamId, and projectId only from CONTEXT. For personal fitness goals use the Health & Fitness stream id when present. Use metric/currentValue/targetValue/targetDate when implied. Include planMd as concise markdown bullets/checkpoints when the owner asks for a plan or the goal needs one.
-- update_task_draft — change an EXISTING task (add_note, complete, block, skip, reschedule). taskId MUST be an id from CONTEXT; HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present.
+- create_goal_draft — a NEW measurable outcome/goal. Use this when the owner says "goal", "target", "objective", "plan to", "I want to achieve", or asks to create a plan/roadmap. First check HINTS.possibleGoalDuplicate and CONTEXT.goals: if a similar goal already exists, do NOT create a duplicate; refer to the existing goal and suggest updating its plan or adding tasks. Map area, streamId, and projectId only from CONTEXT. For personal fitness goals use the Health & Fitness stream id when present. Use metric/currentValue/targetValue/targetDate when implied. Include planMd as concise markdown bullets/checkpoints when the owner asks for a plan or the goal needs one.
+- update_task_draft — change an EXISTING task (add_note, complete, block, skip, reschedule). taskId MUST be an exact id from CONTEXT; never invent or shorten ids. HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present.
 - log_workout_draft — when the owner reports completed training with exercises/sets/reps (e.g. "bench 35x8,8,6, incline db 20x10"): parse each exercise into sets of weightKg × reps, infer muscleGroup, set category (Push/Pull/Legs/…) when clear. If they are planning a future workout instead, use create_task_draft under Health & Fitness.
 - propose_reschedule — when the owner wants to move/postpone a plan: a clear reason and 1–3 concrete changes.
 
@@ -1367,6 +1368,15 @@ function buildChatHints(message, context) {
     };
     const parsedDueAt = inferRescheduledDueAt(message, referenced, context);
     if (parsedDueAt) hints.parsedDueAt = parsedDueAt;
+  }
+  const goalDuplicate = findGoalDuplicate(message, context);
+  if (goalDuplicate?.id) {
+    hints.possibleGoalDuplicate = {
+      id: goalDuplicate.id,
+      title: goalDuplicate.title ?? null,
+      progress: goalDuplicate.progress ?? null,
+      targetDate: goalDuplicate.targetDate ?? null,
+    };
   }
   return hints;
 }
@@ -1565,18 +1575,20 @@ async function handleAiChat(body) {
   const messages = toAnthropicMessages(body.messages);
   if (messages.length === 0) throw new Error("No message to respond to.");
   const latestMessage = messages[messages.length - 1]?.content || "";
+  const hints = buildChatHints(latestMessage, body.context);
   // Heuristics are demoted to hints: the model decides + phrases (no canned replies).
   const input = await runForcedTool({
     model: CHAT_MODEL,
-    system: systemWithHints(CHAT_SYSTEM, body.context, buildChatHints(latestMessage, body.context)),
+    system: systemWithHints(CHAT_SYSTEM, body.context, hints),
     messages,
     tool: ORBIT_RESPOND_TOOL,
   });
   const fallbackTask = fallbackTaskDraft(latestMessage, body.context);
   const taskDrafts = input.task_drafts ?? [];
-  const taskUpdateDrafts = input.task_update_drafts ?? [];
+  const taskUpdateDrafts = normalizeTaskUpdateDrafts(input.task_update_drafts ?? [], body.context, hints);
   const workoutDrafts = input.workout_drafts ?? [];
-  const goalDrafts = input.goal_drafts ?? [];
+  const rawGoalDrafts = input.goal_drafts ?? [];
+  const goalDrafts = rawGoalDrafts.filter((draft) => !findGoalDuplicate(draft?.title, body.context));
   const rescheduleDrafts = input.reschedule_drafts ?? [];
   const drafts = {
     tasks: taskDrafts.length || !fallbackTask ? taskDrafts : [fallbackTask],
@@ -1586,9 +1598,44 @@ async function handleAiChat(body) {
     reschedules: rescheduleDrafts,
   };
   return {
-    reply: safeDraftReply(input.reply || "", drafts, !!fallbackTask),
+    reply: safeDraftReply(input.reply || "", drafts, !!fallbackTask, rawGoalDrafts.length > goalDrafts.length),
     drafts,
   };
+}
+
+function normalizeTaskUpdateDrafts(drafts, context, hints) {
+  const tasks = [
+    ...(Array.isArray(context?.openTasks) ? context.openTasks : []),
+    ...(Array.isArray(context?.recentTasks) ? context.recentTasks : []),
+  ];
+  const byId = new Map();
+  for (const task of tasks) {
+    if (task?.id) byId.set(task.id, task);
+  }
+  const referencedId = hints?.referencedTask?.id;
+  return (Array.isArray(drafts) ? drafts : [])
+    .map((draft) => {
+      if (!draft || typeof draft !== "object") return null;
+      if (byId.has(draft.taskId)) return draft;
+      if (referencedId && byId.has(referencedId)) {
+        const referenced = byId.get(referencedId);
+        return {
+          ...draft,
+          taskId: referencedId,
+          taskTitle: draft.taskTitle || referenced?.title || "Selected task",
+        };
+      }
+      const titleMatch = findReferencedTask(draft.taskTitle || "", context);
+      if (titleMatch?.id && byId.has(titleMatch.id)) {
+        return {
+          ...draft,
+          taskId: titleMatch.id,
+          taskTitle: draft.taskTitle || titleMatch.title || "Selected task",
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
 }
 
 function fallbackTaskDraft(message, context) {
@@ -1738,7 +1785,7 @@ function findReferencedTask(message, context) {
   return best;
 }
 
-function safeDraftReply(reply, drafts, usedFallback) {
+function safeDraftReply(reply, drafts, usedFallback, removedDuplicateGoal = false) {
   const hasDrafts =
     drafts.tasks.length > 0 ||
     drafts.taskUpdates.length > 0 ||
@@ -1746,6 +1793,9 @@ function safeDraftReply(reply, drafts, usedFallback) {
     (drafts.goals?.length ?? 0) > 0 ||
     drafts.reschedules.length > 0;
   if (usedFallback) return "I prepared a task draft for you to review before saving.";
+  if (removedDuplicateGoal && !hasDrafts) {
+    return "That goal already exists in Orbit. I did not create a duplicate; use the existing goal's plan or add next-action tasks under it.";
+  }
   if (!hasDrafts) return reply.replace(/\b(done|added|created|saved|logged|moved)\b/gi, "drafted").trim();
   if (/\b(done|added|created|saved|logged|moved)\b/i.test(reply)) {
     return "I prepared a reviewable draft. Confirm it in the app before anything is saved.";
@@ -1891,6 +1941,29 @@ function findRecentDuplicate(message, context) {
     const score = exactTitle ? 10 + statusBoost : coverage + precision + statusBoost;
     if (!best || score > best.score) best = { ...task, score };
   }
+  return best;
+}
+
+function findGoalDuplicate(message, context) {
+  const messageTokens = tokenizeForDuplicate(message);
+  if (messageTokens.size < 2) return null;
+  const goals = Array.isArray(context?.goals) ? context.goals : [];
+  const normalizedMessage = normalizeForDuplicate(message);
+  let best = null;
+
+  for (const goal of goals) {
+    const titleTokens = tokenizeForDuplicate(goal.title);
+    if (titleTokens.size < 2) continue;
+    const normalizedTitle = normalizeForDuplicate(goal.title);
+    const overlap = [...titleTokens].filter((token) => messageTokens.has(token)).length;
+    const coverage = overlap / titleTokens.size;
+    const precision = overlap / messageTokens.size;
+    const exactTitle = normalizedTitle && normalizedMessage.includes(normalizedTitle);
+    if (!exactTitle && coverage < 0.72 && !(coverage >= 0.55 && precision >= 0.45)) continue;
+    const score = exactTitle ? 10 : coverage + precision;
+    if (!best || score > best.score) best = { ...goal, score };
+  }
+
   return best;
 }
 

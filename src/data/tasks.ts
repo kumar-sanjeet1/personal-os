@@ -139,8 +139,9 @@ export async function mutateTask(
     .update(changes)
     .eq("id", id)
     .select(TASK_SELECT)
-    .single();
+    .maybeSingle();
   if (error) throw new Error(`Failed to update task: ${error.message}`);
+  if (!data) throw new Error("Failed to update task: task not found or no longer accessible.");
 
   const row = data as TaskRowJoined;
   try {
