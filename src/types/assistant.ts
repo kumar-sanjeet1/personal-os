@@ -110,6 +110,12 @@ export type GoalPlanDraft = {
   rationale?: string | null;
 };
 
+export type GoalDeleteDraft = {
+  goalId: string;
+  goalTitle: string;
+  reason: string;
+};
+
 export type AssistantDrafts = {
   tasks: TaskDraft[];
   taskUpdates: TaskUpdateDraft[];
@@ -117,6 +123,7 @@ export type AssistantDrafts = {
   goals: GoalDraft[];
   goalUpdates: GoalUpdateDraft[];
   goalPlans: GoalPlanDraft[];
+  goalDeletes: GoalDeleteDraft[];
   reschedules: RescheduleDraft[];
 };
 

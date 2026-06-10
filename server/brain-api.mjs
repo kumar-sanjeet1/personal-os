@@ -142,6 +142,7 @@ function sbRowToTask(row) {
     priority: row.priority,
     due_at: row.due_at ?? null,
     due_date: row.due_at ? String(row.due_at).slice(0, 10) : null,
+    effort_minutes: row.effort_minutes ?? null,
     project_id: row.project_id ?? null,
     stream_id: row.stream_id ?? null,
     goal_id: row.goal_id ?? null,
@@ -185,6 +186,29 @@ function memoryRepo() {
     },
     async getGoals(scope) {
       return store.goals.filter((g) => !scope || g.scope === scope);
+    },
+    async updateGoal(id, changes = {}) {
+      const index = store.goals.findIndex((g) => g.id === id);
+      if (index < 0) return null;
+      const before = store.goals[index];
+      const patch = {};
+      for (const key of ["title", "metric", "current_value", "target_value", "target_date", "tags", "stream_id", "project_id"]) {
+        if (changes[key] !== undefined) patch[key] = changes[key];
+      }
+      if (changes.currentValue !== undefined) patch.current_value = changes.currentValue;
+      if (changes.targetValue !== undefined) patch.target_value = changes.targetValue;
+      if (changes.targetDate !== undefined) patch.target_date = changes.targetDate;
+      store.goals[index] = { ...before, ...patch, updated_at: now() };
+      return store.goals[index];
+    },
+    async deleteGoal(id) {
+      const index = store.goals.findIndex((g) => g.id === id);
+      if (index < 0) return null;
+      const [goal] = store.goals.splice(index, 1);
+      for (const task of store.tasks) {
+        if (task.goal_id === id) task.goal_id = null;
+      }
+      return { deleted: true, id, title: goal.title };
     },
     async getProject(id) {
       return {
@@ -355,6 +379,7 @@ function supabaseRepo() {
         status: input.status || "todo",
         priority: (input.priority || "medium").toLowerCase(),
         due_at: dueAt,
+        effort_minutes: input.effort_minutes ?? input.effortMinutes ?? null,
         stream_id,
         project_id: input.project_id ?? null,
         goal_id: input.goal_id ?? null,
@@ -380,6 +405,7 @@ function supabaseRepo() {
     const {
       event_type: eventType, note: changeNote, due_date: dueDate, area, stream,
       status, priority, title, description, due_at: dueAtIn, stream_id, project_id, goal_id,
+      effort_minutes: effortMinutesIn, effortMinutes,
       ...unknown
     } = changes;
     const patch = { updated_at: new Date().toISOString() };
@@ -393,6 +419,8 @@ function supabaseRepo() {
     if (project_id !== undefined) patch.project_id = project_id;
     if (goal_id !== undefined) patch.goal_id = goal_id;
     if (stream_id !== undefined) patch.stream_id = stream_id;
+    if (effortMinutesIn !== undefined) patch.effort_minutes = effortMinutesIn;
+    if (effortMinutes !== undefined) patch.effort_minutes = effortMinutes;
     // area/stream → stream_id (code-only area wiring); explicit stream_id above wins.
     const streamPatch = await streamPatchForArea({ area, stream }, warnings);
     if ("stream_id" in streamPatch && stream_id === undefined) patch.stream_id = streamPatch.stream_id;
@@ -417,6 +445,69 @@ function supabaseRepo() {
     if (error) throw new Error(error.message);
     const goals = data || [];
     return scope ? goals.filter((g) => g.area?.kind === scope) : goals;
+  }
+
+  async function updateGoal(id, changes = {}, note, source) {
+    const ownerId = await getOwnerId();
+    const { data: before, error: beforeError } = await supabase
+      .from("goals")
+      .select("*")
+      .eq("id", id)
+      .eq("owner_id", ownerId)
+      .maybeSingle();
+    if (beforeError) throw new Error(beforeError.message);
+    if (!before) return null;
+
+    const patch = { updated_at: new Date().toISOString() };
+    if (changes.title !== undefined && changes.title !== null && String(changes.title).trim()) patch.title = String(changes.title).trim();
+    if (changes.metric !== undefined) patch.metric = changes.metric;
+    if (changes.current_value !== undefined) patch.current_value = changes.current_value;
+    if (changes.currentValue !== undefined) patch.current_value = changes.currentValue;
+    if (changes.target_value !== undefined) patch.target_value = changes.target_value;
+    if (changes.targetValue !== undefined) patch.target_value = changes.targetValue;
+    if (changes.target_date !== undefined) patch.target_date = changes.target_date;
+    if (changes.targetDate !== undefined) patch.target_date = changes.targetDate;
+    if (changes.tags !== undefined) patch.tags = Array.isArray(changes.tags) ? changes.tags : [];
+    if (changes.stream_id !== undefined) patch.stream_id = changes.stream_id;
+    if (changes.streamId !== undefined) patch.stream_id = changes.streamId;
+    if (changes.project_id !== undefined) patch.project_id = changes.project_id;
+    if (changes.projectId !== undefined) patch.project_id = changes.projectId;
+
+    const { data, error } = await supabase
+      .from("goals")
+      .update(patch)
+      .eq("id", id)
+      .eq("owner_id", ownerId)
+      .select("*")
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) return null;
+    console.log(`goal updated via ${safeSource(source)}: ${id}${note ? ` (${note})` : ""}`);
+    return { ...data, before };
+  }
+
+  async function deleteGoal(id, note, source) {
+    const ownerId = await getOwnerId();
+    const { data: goal, error: loadError } = await supabase
+      .from("goals")
+      .select("*")
+      .eq("id", id)
+      .eq("owner_id", ownerId)
+      .maybeSingle();
+    if (loadError) throw new Error(loadError.message);
+    if (!goal) return null;
+
+    const [{ error: taskError }, { error: milestoneError }] = await Promise.all([
+      supabase.from("tasks").update({ goal_id: null, updated_at: new Date().toISOString() }).eq("goal_id", id).eq("owner_id", ownerId),
+      supabase.from("milestones").update({ goal_id: null, updated_at: new Date().toISOString() }).eq("goal_id", id).eq("owner_id", ownerId),
+    ]);
+    if (taskError) throw new Error(taskError.message);
+    if (milestoneError) throw new Error(milestoneError.message);
+
+    const { error } = await supabase.from("goals").delete().eq("id", id).eq("owner_id", ownerId);
+    if (error) throw new Error(error.message);
+    console.log(`goal deleted via ${safeSource(source)}: ${id}${note ? ` (${note})` : ""}`);
+    return { deleted: true, id, title: goal.title };
   }
 
   async function getProject(id) {
@@ -536,6 +627,9 @@ function supabaseRepo() {
           if (typeof rawPatch.priority === "string") patch.priority = rawPatch.priority.toLowerCase();
           if (rawPatch.dueAt !== undefined || rawPatch.due_at !== undefined) {
             patch.due_at = rawPatch.dueAt ?? rawPatch.due_at;
+          }
+          if (rawPatch.effortMinutes !== undefined || rawPatch.effort_minutes !== undefined) {
+            patch.effort_minutes = rawPatch.effortMinutes ?? rawPatch.effort_minutes;
           }
           if (rawPatch.stream_id !== undefined) patch.stream_id = rawPatch.stream_id;
           if (rawPatch.project_id !== undefined) patch.project_id = rawPatch.project_id;
@@ -709,6 +803,8 @@ function supabaseRepo() {
     createTask,
     updateTask,
     getGoals,
+    updateGoal,
+    deleteGoal,
     getProject,
     getToday,
     getWeek,
@@ -808,6 +904,7 @@ function createTask(input, source = "external_api") {
     owner_id: input.owner_id || "owner",
     due_date: input.due_date || (input.due_at ? String(input.due_at).slice(0, 10) : null),
     due_at: input.due_at || null,
+    effort_minutes: input.effort_minutes ?? input.effortMinutes ?? null,
     flexibility: input.flexibility || "flexible",
     created_at: now(),
     updated_at: now(),
@@ -817,7 +914,7 @@ function createTask(input, source = "external_api") {
   return task;
 }
 
-const TASK_PATCH_FIELDS = ["title", "description", "status", "priority", "due_date", "due_at", "area", "stream", "project", "flexibility"];
+const TASK_PATCH_FIELDS = ["title", "description", "status", "priority", "due_date", "due_at", "area", "stream", "project", "flexibility", "effort_minutes", "effortMinutes", "project_id", "goal_id", "stream_id"];
 
 function updateTask(id, input, source = "external_api") {
   const index = store.tasks.findIndex((task) => task.id === id);
@@ -1016,10 +1113,12 @@ const toolDefinitions = [
   ["brain_get_task", "Get a task and its append-only event timeline.", objectSchema({ task_id: string("Task id") }, ["task_id"])],
   ["brain_get_timeline", "Get the audited task timeline.", objectSchema({ task_id: string("Task id") }, ["task_id"])],
   ["brain_get_goals", "List goals, optionally filtered by scope.", objectSchema({ scope: string("Optional work or personal scope") })],
+  ["brain_update_goal", "Update an existing goal. `changes` may include title, metric, currentValue/current_value, targetValue/target_value, targetDate/target_date, tags, streamId/stream_id, or projectId/project_id. Retrieve goals first and use an exact goal id.", objectSchema({ goal_id: string("Goal id"), changes: { type: "object" }, note: string("Reason for the update") }, ["goal_id", "changes"])],
+  ["brain_delete_goal", "Delete a duplicate or junk goal. Linked tasks and milestones are preserved but unlinked from the deleted goal.", objectSchema({ goal_id: string("Goal id"), note: string("Reason for deletion") }, ["goal_id"])],
   ["brain_get_today", "Get tasks due today (or for an explicit ISO date). Defaults to today in the owner's timezone when no date is given.", objectSchema({ date: string("Optional ISO date YYYY-MM-DD; defaults to today") })],
   ["brain_get_week", "Get tasks, goals, and proposals for weekly planning.", objectSchema({ date: string("ISO date within the requested week") })],
   ["brain_capture", "Capture a rough natural-language task. Parses Area:/Stream:/today|tomorrow|YYYY-MM-DD/HH:MM am-pm/priority and returns the created task plus a `parsed` summary.", objectSchema({ raw_message: string("Natural-language capture") }, ["raw_message"])],
-  ["brain_record_event", "Update a task and append an audited event. `changes` may include: title, description, status, priority, due_at (ISO, preferred), due_date (YYYY-MM-DD), area ('work'|'personal'), stream (name, resolved to a stream), project_id, goal_id. The result lists any fields that couldn't be applied under `warnings`.", objectSchema({ task_id: string("Task id"), changes: { type: "object" }, note: string("Reason or progress note") }, ["task_id", "changes"])],
+  ["brain_record_event", "Update a task and append an audited event. `changes` may include: title, description, status, priority, due_at (ISO, preferred), due_date (YYYY-MM-DD), effort_minutes/effortMinutes, area ('work'|'personal'), stream (name, resolved to a stream), project_id, goal_id. The result lists any fields that couldn't be applied under `warnings`.", objectSchema({ task_id: string("Task id"), changes: { type: "object" }, note: string("Reason or progress note") }, ["task_id", "changes"])],
   ["brain_delete_task", "Permanently delete a task (hard delete; its events cascade). Use to remove junk/duplicate captures.", objectSchema({ task_id: string("Task id") }, ["task_id"])],
   ["brain_propose_reschedule", "Create an approval-required scheduling proposal.", objectSchema({ reason: string("Why the plan should change"), changes: { type: "array", items: { type: "string" } } }, ["reason", "changes"])],
   ["brain_approve_proposal", "Approve or reject a pending proposal.", objectSchema({ proposal_id: string("Proposal id"), decision: { type: "string", enum: ["approved", "rejected"] } }, ["proposal_id", "decision"])],
@@ -1060,6 +1159,16 @@ async function callTool(name, args = {}) {
   if (name === "brain_get_task") return repo.getTask(args.task_id);
   if (name === "brain_get_timeline") return repo.getTimeline(args.task_id);
   if (name === "brain_get_goals") return repo.getGoals(args.scope);
+  if (name === "brain_update_goal") {
+    const result = await repo.updateGoal(args.goal_id, args.changes || {}, args.note, "mcp");
+    if (!result) throw new Error(`brain_update_goal: goal "${args.goal_id}" not found`);
+    return result;
+  }
+  if (name === "brain_delete_goal") {
+    const result = await repo.deleteGoal(args.goal_id, args.note, "mcp");
+    if (!result) throw new Error(`brain_delete_goal: goal "${args.goal_id}" not found`);
+    return result;
+  }
   if (name === "brain_get_today") return repo.getToday(args.date);
   if (name === "brain_get_week") return repo.getWeek(args.date);
   if (name === "brain_capture") return repo.capture(args.raw_message || "", "mcp");
@@ -1250,6 +1359,16 @@ const GOAL_PLAN_DRAFT_SCHEMA = {
   required: ["goalId", "goalTitle", "contentMd"],
 };
 
+const GOAL_DELETE_DRAFT_SCHEMA = {
+  type: "object",
+  properties: {
+    goalId: { type: "string", description: "Existing goal id from CONTEXT.goals or CONTEXT.focusedReference" },
+    goalTitle: { type: "string", description: "Existing goal title" },
+    reason: { type: "string", description: "Why this goal should be deleted, usually duplicate/junk/created by mistake" },
+  },
+  required: ["goalId", "goalTitle", "reason"],
+};
+
 const RESCHEDULE_DRAFT_SCHEMA = {
   type: "object",
   properties: {
@@ -1305,6 +1424,7 @@ const ORBIT_RESPOND_TOOL = {
       goal_drafts: { type: "array", items: GOAL_DRAFT_SCHEMA },
       goal_update_drafts: { type: "array", items: GOAL_UPDATE_DRAFT_SCHEMA },
       goal_plan_drafts: { type: "array", items: GOAL_PLAN_DRAFT_SCHEMA },
+      goal_delete_drafts: { type: "array", items: GOAL_DELETE_DRAFT_SCHEMA },
       reschedule_drafts: { type: "array", items: RESCHEDULE_DRAFT_SCHEMA },
     },
     required: ["reply"],
@@ -1348,6 +1468,7 @@ Proposing drafts (call a tool only when the owner clearly wants to add/log/move 
 - update_task_draft — change an EXISTING task. Use add_note, complete, block, skip, reschedule, or update_fields. taskId MUST be an exact id from CONTEXT; never invent or shorten ids. HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present. For priority/time/due/effort/title/details changes, use action="update_fields" and include only the concrete fields to change: priority, dueAt, effortMinutes, title, description.
 - update_goal_draft — change an EXISTING goal's measurable fields (title, metric, currentValue, targetValue, targetDate, tags). goalId MUST be an id from CONTEXT.goals; if CONTEXT.focusedReference.kind is "goal", use that goal by default.
 - update_goal_plan_draft — replace an EXISTING goal's markdown plan after confirmation. Use when the owner asks to update, improve, rewrite, add phases/checkpoints, or make a plan for an existing goal. goalId MUST be from CONTEXT.goals or focusedReference.
+- delete_goal_draft — delete an EXISTING duplicate/junk goal after confirmation. Use only when the owner explicitly asks to delete/remove a goal. goalId MUST be from CONTEXT.goals or focusedReference. If tasks may be linked, mention they will be preserved but unlinked.
 - log_workout_draft — when the owner reports completed training with exercises/sets/reps (e.g. "bench 35x8,8,6, incline db 20x10"): parse each exercise into sets of weightKg × reps, infer muscleGroup, set category (Push/Pull/Legs/…) when clear. If they are planning a future workout instead, use create_task_draft under Health & Fitness.
 - propose_reschedule — when the owner wants to move/postpone a plan: a clear reason and 1–3 concrete changes.
 
@@ -1458,6 +1579,11 @@ const CHAT_TOOLS = {
     inputSchema: jsonSchema(GOAL_PLAN_DRAFT_SCHEMA),
     execute: async (input) => input,
   }),
+  delete_goal_draft: tool({
+    description: "Propose deleting an EXISTING duplicate/junk goal. goalId MUST be from CONTEXT.goals.",
+    inputSchema: jsonSchema(GOAL_DELETE_DRAFT_SCHEMA),
+    execute: async (input) => input,
+  }),
   propose_reschedule: tool({
     description: "Propose a reschedule / plan change with a clear reason and 1–3 concrete changes.",
     inputSchema: jsonSchema(RESCHEDULE_DRAFT_SCHEMA),
@@ -1482,6 +1608,9 @@ async function runForcedTool({ model, system, messages, tool, maxTokens = 1200 }
         task_update_drafts: [],
         workout_drafts: [],
         goal_drafts: [],
+        goal_update_drafts: [],
+        goal_plan_drafts: [],
+        goal_delete_drafts: [],
         reschedule_drafts: [],
       };
     }
@@ -1640,6 +1769,7 @@ async function handleAiChat(body) {
     .filter((draft) => !findGoalDuplicate(draft?.title, body.context));
   const goalUpdateDrafts = normalizeGoalUpdateDrafts(input.goal_update_drafts ?? [], body.context);
   const goalPlanDrafts = normalizeGoalPlanDrafts(input.goal_plan_drafts ?? [], body.context);
+  const goalDeleteDrafts = normalizeGoalDeleteDrafts(input.goal_delete_drafts ?? [], body.context);
   const rescheduleDrafts = input.reschedule_drafts ?? [];
   const drafts = {
     tasks: taskDrafts.length || !fallbackTask ? taskDrafts : [fallbackTask],
@@ -1648,6 +1778,7 @@ async function handleAiChat(body) {
     goals: goalDrafts,
     goalUpdates: goalUpdateDrafts,
     goalPlans: goalPlanDrafts,
+    goalDeletes: goalDeleteDrafts,
     reschedules: rescheduleDrafts,
   };
   return {
@@ -1696,6 +1827,25 @@ function normalizeGoalPlanDrafts(drafts, context) {
       if (!id || !draft.contentMd) return null;
       const goal = byId.get(id) || focus;
       return { ...draft, goalId: id, goalTitle: draft.goalTitle || goal?.title || "Selected goal" };
+    })
+    .filter(Boolean);
+}
+
+function normalizeGoalDeleteDrafts(drafts, context) {
+  const byId = goalsById(context);
+  const focus = focusedGoal(context);
+  return (Array.isArray(drafts) ? drafts : [])
+    .map((draft) => {
+      if (!draft || typeof draft !== "object") return null;
+      const id = byId.has(draft.goalId) ? draft.goalId : focus?.id;
+      if (!id) return null;
+      const goal = byId.get(id) || focus;
+      return {
+        ...draft,
+        goalId: id,
+        goalTitle: draft.goalTitle || goal?.title || "Selected goal",
+        reason: draft.reason || "Delete duplicate or junk goal.",
+      };
     })
     .filter(Boolean);
 }
@@ -1918,6 +2068,7 @@ function safeDraftReply(reply, drafts, usedFallback, removedDuplicateGoal = fals
     (drafts.goals?.length ?? 0) > 0 ||
     (drafts.goalUpdates?.length ?? 0) > 0 ||
     (drafts.goalPlans?.length ?? 0) > 0 ||
+    (drafts.goalDeletes?.length ?? 0) > 0 ||
     drafts.reschedules.length > 0;
   if (usedFallback) return "I prepared a task draft for you to review before saving.";
   if (removedDuplicateGoal && !hasDrafts) {
@@ -1996,6 +2147,7 @@ async function aiSdkRoute(req, res) {
         for (const d of drafts.goals ?? []) writeDraftTool(writer, "create_goal_draft", d);
         for (const d of drafts.goalUpdates ?? []) writeDraftTool(writer, "update_goal_draft", d);
         for (const d of drafts.goalPlans ?? []) writeDraftTool(writer, "update_goal_plan_draft", d);
+        for (const d of drafts.goalDeletes ?? []) writeDraftTool(writer, "delete_goal_draft", d);
         for (const d of drafts.reschedules ?? []) writeDraftTool(writer, "propose_reschedule", d);
         writer.write({ type: "finish" });
       },

@@ -1,8 +1,10 @@
 import { ArrowLeft } from "lucide-react";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import type { Task, TaskAction } from "@/types/domain";
+import type { Task, TaskAction, TaskPriority } from "@/types/domain";
 
 const ACTION_META: Record<
   TaskAction,
@@ -47,15 +49,34 @@ export function TaskActionForm({
 }) {
   const meta = ACTION_META[action];
   const disabled = submitting || (meta.requiresNote && !note.trim());
+  const [priority, setPriority] = useState<"" | TaskPriority>("");
+  const [dueLocal, setDueLocal] = useState("");
+  const [effort, setEffort] = useState("");
+  const [title, setTitle] = useState("");
+  const [details, setDetails] = useState("");
 
   function applySuggestion(text: string) {
     const prefix = note.trim();
     onNoteChange(prefix ? `${prefix}\n${text}` : text);
   }
 
+  function applyStructuredUpdate() {
+    const parts: string[] = [];
+    if (priority) parts.push(`change priority to ${priority}`);
+    if (dueLocal) {
+      const due = new Date(dueLocal);
+      parts.push(`set due date/time to ${Number.isNaN(due.getTime()) ? dueLocal : due.toISOString()}`);
+    }
+    if (effort.trim()) parts.push(`set effort to ${effort.trim()} minutes`);
+    if (title.trim()) parts.push(`change title to "${title.trim()}"`);
+    if (details.trim()) parts.push(`update description/details to "${details.trim()}"`);
+    if (parts.length === 0) return;
+    applySuggestion(`Please ${parts.join("; ")}. Create a reviewable task update proposal.`);
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+      <div data-swipe-scroll="true" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
         <button
           type="button"
           onClick={onBack}
@@ -75,21 +96,89 @@ export function TaskActionForm({
           className="min-h-[120px]"
         />
         {action === "postpone" && (
-          <div className="space-y-1.5">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-              Quick AI updates
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {BRAIN_SUGGESTIONS.map((suggestion) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  onClick={() => applySuggestion(suggestion)}
-                  className="rounded-full border bg-card px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/30 hover:text-orbit-primary"
+          <div className="space-y-3 rounded-2xl border bg-secondary/30 p-3">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                Structured AI update
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Pick fields here, then Brain will turn them into a reviewable proposal.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                Priority
+                <select
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value as "" | TaskPriority)}
+                  className="h-10 w-full rounded-xl border border-input bg-card px-3 text-sm text-foreground"
                 >
-                  {suggestion.replace(/\.$/, "")}
-                </button>
-              ))}
+                  <option value="">No change</option>
+                  <option value="High">High</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Low">Low</option>
+                </select>
+              </label>
+              <label className="space-y-1 text-xs font-medium text-muted-foreground">
+                Effort minutes
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  value={effort}
+                  onChange={(e) => setEffort(e.target.value)}
+                  placeholder={task.effort || "30"}
+                  className="bg-card"
+                />
+              </label>
+              <label className="col-span-2 space-y-1 text-xs font-medium text-muted-foreground">
+                Due date and time
+                <Input
+                  type="datetime-local"
+                  value={dueLocal}
+                  onChange={(e) => setDueLocal(e.target.value)}
+                  className="bg-card"
+                />
+              </label>
+              <label className="col-span-2 space-y-1 text-xs font-medium text-muted-foreground">
+                Better title
+                <Input
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={task.title}
+                  className="bg-card"
+                />
+              </label>
+              <label className="col-span-2 space-y-1 text-xs font-medium text-muted-foreground">
+                Better details
+                <Textarea
+                  value={details}
+                  onChange={(e) => setDetails(e.target.value)}
+                  placeholder="Add or replace task context…"
+                  className="min-h-[72px] bg-card"
+                />
+              </label>
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={applyStructuredUpdate} className="w-full">
+              Add these changes to Brain instruction
+            </Button>
+
+            <div className="space-y-1.5">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                Quick AI updates
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {BRAIN_SUGGESTIONS.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => applySuggestion(suggestion)}
+                    className="rounded-full border bg-card px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/30 hover:text-orbit-primary"
+                  >
+                    {suggestion.replace(/\.$/, "")}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         )}

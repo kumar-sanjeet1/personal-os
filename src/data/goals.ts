@@ -123,3 +123,19 @@ export async function updateGoal(goalId: string, payload: GoalUpdatePayload): Pr
   if (!data) throw new Error("Failed to update goal: goal not found or no longer accessible.");
   return dbGoalToUi(data as GoalRowJoined);
 }
+
+export async function deleteGoal(goalId: string): Promise<{ id: string }> {
+  if (DEMO) return { id: goalId };
+
+  const now = new Date().toISOString();
+  const [{ error: taskError }, { error: milestoneError }] = await Promise.all([
+    supabase.from("tasks").update({ goal_id: null, updated_at: now }).eq("goal_id", goalId),
+    supabase.from("milestones").update({ goal_id: null, updated_at: now }).eq("goal_id", goalId),
+  ]);
+  if (taskError) throw new Error(`Failed to unlink goal tasks: ${taskError.message}`);
+  if (milestoneError) throw new Error(`Failed to unlink goal milestones: ${milestoneError.message}`);
+
+  const { error } = await supabase.from("goals").delete().eq("id", goalId);
+  if (error) throw new Error(`Failed to delete goal: ${error.message}`);
+  return { id: goalId };
+}

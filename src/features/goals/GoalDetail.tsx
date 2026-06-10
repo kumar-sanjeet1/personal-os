@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { toast } from "sonner";
 
-import { useGoals } from "@/hooks/useGoals";
+import { useDeleteGoal, useGoals } from "@/hooks/useGoals";
 import { useGoalPlan, useGoalPlanRevisions, useUpsertGoalPlan } from "@/hooks/useGoalPlan";
 import { Markdown } from "@/components/shared/Markdown";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -23,6 +24,7 @@ function sourceBadgeLabel(source: string): string {
 
 export function GoalDetail() {
   const { goalId } = useParams();
+  const navigate = useNavigate();
   const { data: goals, isLoading: goalsLoading } = useGoals();
 
   const goal = goals?.find((g) => g.id === goalId);
@@ -30,6 +32,7 @@ export function GoalDetail() {
   const { data: plan } = useGoalPlan(goalId!);
   const { data: revisions } = useGoalPlanRevisions(goalId!);
   const upsert = useUpsertGoalPlan(goalId!);
+  const deleteGoal = useDeleteGoal();
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -75,6 +78,21 @@ export function GoalDetail() {
   async function handleSave() {
     await upsert.mutateAsync({ contentMd: draft });
     setEditing(false);
+  }
+
+  async function handleDelete() {
+    if (!goal) return;
+    const ok = window.confirm(
+      `Delete "${goal.title}"?\n\nLinked tasks and milestones will stay in Orbit, but they will be unlinked from this goal.`,
+    );
+    if (!ok) return;
+    try {
+      await deleteGoal.mutateAsync({ goalId: goal.id });
+      toast.success("Goal deleted. Linked tasks were preserved.");
+      navigate("/goals");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't delete the goal.");
+    }
   }
 
   function toggleRevision(id: string) {
@@ -132,17 +150,28 @@ export function GoalDetail() {
             <div className="shrink-0">
               <ProgressRing value={goal.progress} size={52} stroke={5} />
             </div>
-            <ContextBrainButton
-              reference={{
-                kind: "goal",
-                id: goal.id,
-                name: goal.title,
-                area: isWork ? "work" : "personal",
-                streamId: goal.streamId,
-                projectId: goal.projectId,
-              }}
-              label="Ask Brain"
-            />
+            <div className="flex shrink-0 flex-col gap-2">
+              <ContextBrainButton
+                reference={{
+                  kind: "goal",
+                  id: goal.id,
+                  name: goal.title,
+                  area: isWork ? "work" : "personal",
+                  streamId: goal.streamId,
+                  projectId: goal.projectId,
+                }}
+                label="Ask Brain"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleDelete}
+                disabled={deleteGoal.isPending}
+                className="border-destructive/25 text-orbit-urgent hover:bg-red-50"
+              >
+                {deleteGoal.isPending ? "Deleting…" : "Delete"}
+              </Button>
+            </div>
           </div>
         </CardContent>
       </Card>

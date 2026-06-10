@@ -1,11 +1,12 @@
 import { makeAssistantToolUI } from "@assistant-ui/react";
-import { CalendarClock, ClipboardList, Dumbbell, FilePenLine, ListPlus, Target, type LucideIcon } from "lucide-react";
+import { CalendarClock, ClipboardList, Dumbbell, FilePenLine, ListPlus, Target, Trash2, type LucideIcon } from "lucide-react";
 
 import type {
   RescheduleDraft,
   GoalDraft,
   GoalPlanDraft,
   GoalUpdateDraft,
+  GoalDeleteDraft,
   TaskDraft,
   TaskUpdateDraft,
   WorkoutDraft,
@@ -19,6 +20,7 @@ import { RescheduleDraftCard } from "@/features/assistant/RescheduleDraftCard";
 import { GoalDraftCard } from "@/features/assistant/GoalDraftCard";
 import { GoalUpdateDraftCard } from "@/features/assistant/GoalUpdateDraftCard";
 import { GoalPlanDraftCard } from "@/features/assistant/GoalPlanDraftCard";
+import { GoalDeleteDraftCard } from "@/features/assistant/GoalDeleteDraftCard";
 
 /**
  * Draft cards are rendered as assistant-ui generative UI: the Brain streams a
@@ -114,6 +116,16 @@ export const UpdateGoalPlanDraftToolUI = makeAssistantToolUI<GoalPlanDraft, Goal
     ),
 });
 
+export const DeleteGoalDraftToolUI = makeAssistantToolUI<GoalDeleteDraft, GoalDeleteDraft>({
+  toolName: "delete_goal_draft",
+  render: ({ args, result, status }) =>
+    isReady(result, status) ? (
+      <GoalDeleteDraftCard draft={(result ?? args) as GoalDeleteDraft} />
+    ) : (
+      <DraftSkeleton accent="red" icon={Trash2} label="Delete goal" />
+    ),
+});
+
 export const ProposeRescheduleToolUI = makeAssistantToolUI<RescheduleDraft, RescheduleDraft>({
   toolName: "propose_reschedule",
   render: ({ args, result, status }) =>
@@ -134,6 +146,7 @@ export function BrainToolUIs() {
       <CreateGoalDraftToolUI />
       <UpdateGoalDraftToolUI />
       <UpdateGoalPlanDraftToolUI />
+      <DeleteGoalDraftToolUI />
       <ProposeRescheduleToolUI />
     </>
   );

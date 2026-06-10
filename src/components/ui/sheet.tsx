@@ -57,6 +57,7 @@ const SheetContent = React.forwardRef<
   const start = React.useRef<{ x: number; y: number } | null>(null);
   const latest = React.useRef<{ x: number; y: number } | null>(null);
   const swipeClosed = React.useRef(false);
+  const swipeScroll = React.useRef<HTMLElement | null>(null);
 
   function startSwipe(x: number, y: number) {
     start.current = { x, y };
@@ -74,11 +75,13 @@ const SheetContent = React.forwardRef<
     maybeCloseFromSwipe();
     start.current = null;
     latest.current = null;
+    swipeScroll.current = null;
   }
 
   function resetSwipe() {
     start.current = null;
     latest.current = null;
+    swipeScroll.current = null;
   }
 
   function handlePointerDown(event: React.PointerEvent<HTMLButtonElement>) {
@@ -93,6 +96,10 @@ const SheetContent = React.forwardRef<
 
   function maybeCloseFromSwipe() {
     if (!start.current || !latest.current) return;
+    if (swipeScroll.current && swipeScroll.current.scrollTop > 4) {
+      resetSwipe();
+      return;
+    }
     const dx = latest.current.x - start.current.x;
     const dy = latest.current.y - start.current.y;
     if (!swipeClosed.current && dy > 70 && Math.abs(dx) < dy * 1.25) {
@@ -107,10 +114,58 @@ const SheetContent = React.forwardRef<
     endSwipe();
   }
 
+  function findSwipeScroll(target: EventTarget | null): HTMLElement | null {
+    return target instanceof Element ? target.closest<HTMLElement>("[data-swipe-scroll='true']") : null;
+  }
+
+  function isInteractive(target: EventTarget | null): boolean {
+    return target instanceof Element
+      ? Boolean(target.closest("button, input, textarea, select, a, [role='button'], [data-no-swipe-close='true']"))
+      : false;
+  }
+
+  function handleSurfacePointerDown(event: React.PointerEvent<HTMLElement>) {
+    if (!swipeToClose || side !== "bottom" || isInteractive(event.target)) return;
+    const scroll = findSwipeScroll(event.target);
+    if (scroll && scroll.scrollTop > 4) return;
+    swipeScroll.current = scroll;
+    startSwipe(event.clientX, event.clientY);
+  }
+
+  function handleSurfacePointerMove(event: React.PointerEvent<HTMLElement>) {
+    if (!swipeToClose || side !== "bottom") return;
+    moveSwipe(event.clientX, event.clientY);
+  }
+
+  function handleSurfacePointerUp() {
+    if (!swipeToClose || side !== "bottom") return;
+    endSwipe();
+  }
+
   return (
     <SheetPortal>
       <SheetOverlay />
-      <SheetPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
+      <SheetPrimitive.Content
+        ref={ref}
+        className={cn(sheetVariants({ side }), className)}
+        {...props}
+        onPointerDown={(event) => {
+          props.onPointerDown?.(event);
+          handleSurfacePointerDown(event);
+        }}
+        onPointerMove={(event) => {
+          props.onPointerMove?.(event);
+          handleSurfacePointerMove(event);
+        }}
+        onPointerUp={(event) => {
+          props.onPointerUp?.(event);
+          handleSurfacePointerUp();
+        }}
+        onPointerCancel={(event) => {
+          props.onPointerCancel?.(event);
+          resetSwipe();
+        }}
+      >
         {swipeToClose && (
           <button
             type="button"
