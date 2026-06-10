@@ -10,6 +10,7 @@ import { SectionHeader } from "@/components/shared/SectionHeader";
 import { TaskCard } from "@/components/shared/TaskCard";
 import { TaskListSkeleton } from "@/components/shared/TaskCardSkeleton";
 import { ContextBrainButton } from "@/features/assistant/ContextBrainButton";
+import { ScopedCaptureBar } from "@/features/area/ScopedCaptureBar";
 import { StatStrip } from "@/features/area/StatStrip";
 import { GoalProgressRow } from "@/features/area/GoalProgressRow";
 import { ActivityTimeline } from "@/features/area/ActivityTimeline";
@@ -101,6 +102,14 @@ export function ProjectDetail({ area }: { area: "work" | "personal" }) {
 
   const healthVariant =
     project.health === "on_track" ? "success" : "warning";
+  const reference = {
+    kind: "project" as const,
+    id: project.id,
+    name: project.name,
+    area,
+    streamId: project.streamId,
+    projectId: project.id,
+  };
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -126,16 +135,7 @@ export function ProjectDetail({ area }: { area: "work" | "personal" }) {
                 )}
               </div>
             </div>
-            <ContextBrainButton
-              reference={{
-                kind: "project",
-                id: project.id,
-                name: project.name,
-                area,
-                streamId: project.streamId,
-                projectId: project.id,
-              }}
-            />
+            <ContextBrainButton reference={reference} />
           </div>
           {project.objective && (
             <p className="text-sm text-muted-foreground">
@@ -157,6 +157,14 @@ export function ProjectDetail({ area }: { area: "work" | "personal" }) {
           )}
         </CardContent>
       </Card>
+
+      <ScopedCaptureBar
+        reference={reference}
+        area={area === "work" ? "Work" : "Personal"}
+        streamId={project.streamId}
+        projectId={project.id}
+        placeholder={`Add task to ${project.name}…`}
+      />
 
       {/* Stat strip */}
       <StatStrip

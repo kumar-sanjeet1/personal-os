@@ -4,12 +4,18 @@ import { TodayTaskList } from "@/features/home/TodayTaskList";
 import { DelegatedList } from "@/features/home/DelegatedList";
 import { ProgressPulse } from "@/features/home/ProgressPulse";
 import { CoachPanel } from "@/features/home/CoachPanel";
+import { CommandQueue } from "@/features/home/CommandQueue";
+import { NeedsDecisionCard } from "@/features/home/NeedsDecisionCard";
+import { LocalReminderPrompt } from "@/features/home/LocalReminderPrompt";
 
 export function HomePage() {
   return (
     <div className="space-y-6 animate-fade-in">
       <DailyBrief />
+      <LocalReminderPrompt />
       <CoachPanel />
+      <CommandQueue />
+      <NeedsDecisionCard />
       <QuickCaptureBar />
       <TodayTaskList />
       <DelegatedList />

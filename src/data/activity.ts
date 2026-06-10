@@ -20,3 +20,22 @@ export async function fetchProjectActivity(projectId: string, limit = 20): Promi
     createdAt: r.created_at,
   }));
 }
+
+export async function fetchStreamActivity(streamId: string, limit = 12): Promise<ProjectActivityItem[]> {
+  if (DEMO) return [];
+  const { data, error } = await supabase
+    .from("task_events")
+    .select("id, task_id, event_type, note, created_at, task:tasks!inner ( title, stream_id )")
+    .eq("task.stream_id", streamId)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(`Failed to load stream activity: ${error.message}`);
+  return (data ?? []).map((r: any) => ({
+    id: r.id,
+    taskId: r.task_id,
+    taskTitle: r.task?.title ?? "",
+    eventType: r.event_type,
+    note: r.note,
+    createdAt: r.created_at,
+  }));
+}

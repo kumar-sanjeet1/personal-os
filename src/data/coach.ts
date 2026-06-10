@@ -4,6 +4,7 @@ import { createTask, fetchTasks } from "@/data/tasks";
 import { fetchGoals } from "@/data/goals";
 import { fetchPeople } from "@/data/people";
 import { fetchProposals } from "@/data/brain-proposals";
+import { fetchProjects } from "@/data/projects";
 import { dbCoachNotificationToUi } from "@/data/mapper";
 import type { CoachNotification } from "@/types/domain";
 import type { CoachNotificationInsert, Json } from "@/types/database";
@@ -55,6 +56,13 @@ function isActiveStatus(status: string): boolean {
 
 function jsonMeta(meta: Record<string, unknown>): Json {
   return meta as Json;
+}
+
+function daysUntil(date: string | null): number | null {
+  if (!date) return null;
+  const target = new Date(date).getTime();
+  if (Number.isNaN(target)) return null;
+  return Math.ceil((target - Date.now()) / (24 * HOUR_MS));
 }
 
 async function existingFingerprints(ownerId: string, fingerprints: string[]): Promise<Set<string>> {
@@ -125,17 +133,47 @@ export async function updateCoachNotificationStatus(
 export async function runOrbitCoach(ownerId: string): Promise<CoachRunResult> {
   if (DEMO) return { createdNotifications: 0, createdTasks: 0, skippedDuplicates: 0 };
 
-  const [tasks, goals, people, proposals] = await Promise.all([
+  const [tasks, goals, people, proposals, projects] = await Promise.all([
     fetchTasks(),
     fetchGoals(),
     fetchPeople(),
     fetchProposals({ status: "pending", limit: 20 }),
+    fetchProjects(),
   ]);
 
   const now = new Date();
   const todayEnd = endOfToday();
   const drafts: CoachDraft[] = [];
   let createdTasks = 0;
+
+  const activeTasksByProject = new Map<string, number>();
+  for (const task of tasks) {
+    if (task.projectId && isActiveStatus(task.status)) {
+      activeTasksByProject.set(task.projectId, (activeTasksByProject.get(task.projectId) ?? 0) + 1);
+    }
+  }
+
+  const { data: recentEvents, error: eventError } = await supabase
+    .from("task_events")
+    .select("task_id,event_type,created_at,task:tasks!inner ( id, title, project_id, stream_id, owner_id )")
+    .eq("task.owner_id", ownerId)
+    .order("created_at", { ascending: false })
+    .limit(300);
+  if (eventError) throw new Error(`Failed to load Coach activity: ${eventError.message}`);
+
+  const lastProjectEvent = new Map<string, string>();
+  const rescheduleCounts = new Map<string, number>();
+  for (const event of recentEvents ?? []) {
+    const row = event as any;
+    const task = row.task;
+    if (task?.project_id && !lastProjectEvent.has(task.project_id)) {
+      lastProjectEvent.set(task.project_id, row.created_at);
+    }
+    if (row.event_type === "rescheduled" || row.event_type === "proposal_applied") {
+      const taskId = row.task_id;
+      rescheduleCounts.set(taskId, (rescheduleCounts.get(taskId) ?? 0) + 1);
+    }
+  }
 
   for (const task of tasks) {
     if (!isActiveStatus(task.status) || !task.dueAt) continue;
@@ -172,6 +210,43 @@ export async function runOrbitCoach(ownerId: string): Promise<CoachRunResult> {
         metadata: jsonMeta({ taskId: task.id, priority: task.priority }),
       });
     }
+  }
+
+  for (const project of projects) {
+    if (!project.streamId || (activeTasksByProject.get(project.id) ?? 0) === 0) continue;
+    const lastEvent = lastProjectEvent.get(project.id);
+    const ageDays = lastEvent ? Math.floor((Date.now() - new Date(lastEvent).getTime()) / (24 * HOUR_MS)) : 999;
+    if (ageDays >= 7) {
+      drafts.push({
+        kind: "project_stale",
+        title: `${project.name} has no recent progress`,
+        body: ageDays === 999 ? "There are active tasks, but no recorded task activity." : `No task activity for ${ageDays} days.`,
+        severity: project.health === "blocked" || project.health === "at_risk" ? "urgent" : "warning",
+        area: "work",
+        entity_type: "project",
+        entity_id: project.id,
+        action_url: `/work/${project.streamId}/${project.id}`,
+        fingerprint: `project-stale:${project.id}:${weekKey()}`,
+        metadata: jsonMeta({ projectId: project.id, ageDays }),
+      });
+    }
+  }
+
+  for (const task of tasks) {
+    const reschedules = rescheduleCounts.get(task.id) ?? 0;
+    if (reschedules < 2 || !isActiveStatus(task.status)) continue;
+    drafts.push({
+      kind: "task_repeated_reschedule",
+      title: `${task.title} keeps moving`,
+      body: "This task has been rescheduled multiple times. Shrink it, clarify the blocker, or move it out of the active plan.",
+      severity: task.priority === "High" ? "urgent" : "warning",
+      area: task.area.toLowerCase(),
+      entity_type: "task",
+      entity_id: task.id,
+      action_url: task.area === "Work" && task.streamId ? `/work/${task.streamId}` : "/personal",
+      fingerprint: `task-repeated-reschedule:${task.id}:${weekKey()}`,
+      metadata: jsonMeta({ taskId: task.id, reschedules }),
+    });
   }
 
   for (const person of people) {
@@ -215,6 +290,22 @@ export async function runOrbitCoach(ownerId: string): Promise<CoachRunResult> {
   }
 
   for (const goal of goals) {
+    const remainingDays = daysUntil(goal.targetDate);
+    if (remainingDays != null && remainingDays >= 0 && remainingDays <= 14 && goal.progress < 50) {
+      drafts.push({
+        kind: "goal_drift",
+        title: `${goal.title} is drifting`,
+        body: `Target is in ${remainingDays} day${remainingDays === 1 ? "" : "s"}, but progress is only ${goal.progress}%.`,
+        severity: remainingDays <= 7 ? "urgent" : "warning",
+        area: String(goal.area).toLowerCase(),
+        entity_type: "goal",
+        entity_id: goal.id,
+        action_url: `/goals/${goal.id}`,
+        fingerprint: `goal-drift:${goal.id}:${weekKey()}`,
+        metadata: jsonMeta({ goalId: goal.id, progress: goal.progress, remainingDays }),
+      });
+    }
+
     if (goal.progress >= 100) continue;
     const hasActiveTask = (activeTasksByGoal.get(goal.id) ?? 0) > 0;
     if (!hasActiveTask) {
