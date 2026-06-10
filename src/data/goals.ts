@@ -3,6 +3,7 @@ import type { Goal } from "@/types/domain";
 import { dbGoalToUi, type GoalRowJoined } from "@/data/mapper";
 import { DEMO, demoFetchGoals } from "@/data/demo";
 import type { GoalCapturePayload } from "@/types/forms";
+import type { Database } from "@/types/database";
 
 const GOAL_SELECT = `*, area:areas ( id, name, kind )` as const;
 
@@ -83,5 +84,42 @@ export async function createGoal(ownerId: string, payload: GoalCapturePayload): 
     .select(GOAL_SELECT)
     .single();
   if (error) throw new Error(`Failed to create goal: ${error.message}`);
+  return dbGoalToUi(data as GoalRowJoined);
+}
+
+export type GoalUpdatePayload = {
+  title?: string | null;
+  metric?: string | null;
+  currentValue?: number | null;
+  targetValue?: number | null;
+  targetDate?: string | null;
+  tags?: string[];
+};
+
+export async function updateGoal(goalId: string, payload: GoalUpdatePayload): Promise<Goal> {
+  if (DEMO) {
+    const [goal] = await demoFetchGoals();
+    if (!goal) throw new Error("Failed to update goal: goal not found.");
+    return { ...goal, ...payload, title: payload.title ?? goal.title };
+  }
+
+  const patch: Database["public"]["Tables"]["goals"]["Update"] = {
+    updated_at: new Date().toISOString(),
+  };
+  if (payload.title !== undefined && payload.title !== null) patch.title = payload.title.trim();
+  if (payload.metric !== undefined) patch.metric = payload.metric;
+  if (payload.currentValue !== undefined && payload.currentValue !== null) patch.current_value = payload.currentValue;
+  if (payload.targetValue !== undefined) patch.target_value = payload.targetValue;
+  if (payload.targetDate !== undefined) patch.target_date = payload.targetDate;
+  if (payload.tags !== undefined) patch.tags = payload.tags;
+
+  const { data, error } = await supabase
+    .from("goals")
+    .update(patch)
+    .eq("id", goalId)
+    .select(GOAL_SELECT)
+    .maybeSingle();
+  if (error) throw new Error(`Failed to update goal: ${error.message}`);
+  if (!data) throw new Error("Failed to update goal: goal not found or no longer accessible.");
   return dbGoalToUi(data as GoalRowJoined);
 }

@@ -8,6 +8,7 @@ import {
   blockTask,
   skipTask,
   rescheduleTask,
+  updateTaskFields,
   addTaskNote,
   createTask,
   type TaskFilters,
@@ -93,6 +94,27 @@ export function useRescheduleTask() {
     onSuccess: (_data, { id }) => {
       qc.invalidateQueries({ queryKey: taskKeys.all });
       qc.invalidateQueries({ queryKey: taskKeys.events(id) });
+    },
+  });
+}
+
+export function useUpdateTaskFields() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      changes,
+      note,
+    }: {
+      id: string;
+      changes: Parameters<typeof updateTaskFields>[1];
+      note?: string;
+    }) => updateTaskFields(id, changes, note),
+    onSuccess: (_data, { id }) => {
+      qc.invalidateQueries({ queryKey: taskKeys.all });
+      qc.invalidateQueries({ queryKey: taskKeys.events(id) });
+      qc.invalidateQueries({ queryKey: ["goals"] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 }

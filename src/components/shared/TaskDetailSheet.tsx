@@ -232,6 +232,7 @@ export function TaskDetailSheet() {
                   description: task.description,
                   status: task.status,
                   priority: task.priority,
+                  effort: task.effort,
                   area: task.area,
                   due: task.due,
                   dueAt: task.dueAt,
@@ -251,6 +252,7 @@ export function TaskDetailSheet() {
                 if (patchStatus) structuredPatch.status = patchStatus;
                 if (isPriority(patch?.priority)) structuredPatch.priority = patch.priority;
                 if (patchDueAt !== undefined) structuredPatch.dueAt = patchDueAt;
+                if (typeof patch?.effortMinutes === "number") structuredPatch.effortMinutes = patch.effortMinutes;
                 if (Array.isArray(patch?.tags)) structuredPatch.tags = patch.tags;
                 const structuredChange: ProposalChange = {
                   type: "task_patch",

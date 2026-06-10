@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { createGoal, fetchGoals } from "@/data/goals";
+import { createGoal, fetchGoals, updateGoal, type GoalUpdatePayload } from "@/data/goals";
 import { upsertGoalPlan } from "@/data/goalPlans";
 import { useAuth } from "@/hooks/useAuth";
 import type { GoalCapturePayload } from "@/types/forms";
@@ -35,6 +35,20 @@ export function useCreateGoal() {
       qc.invalidateQueries({ queryKey: ["goalPlan"] });
       if (payload.streamId) qc.invalidateQueries({ queryKey: ["goals", "stream", payload.streamId] });
       if (payload.projectId) qc.invalidateQueries({ queryKey: ["goals", "project", payload.projectId] });
+    },
+  });
+}
+
+export function useUpdateGoal() {
+  const qc = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ goalId, payload }: { goalId: string; payload: GoalUpdatePayload }) =>
+      updateGoal(goalId, payload),
+    onSuccess: (goal) => {
+      qc.invalidateQueries({ queryKey: ["goals"] });
+      if (goal.streamId) qc.invalidateQueries({ queryKey: ["goals", "stream", goal.streamId] });
+      if (goal.projectId) qc.invalidateQueries({ queryKey: ["goals", "project", goal.projectId] });
     },
   });
 }

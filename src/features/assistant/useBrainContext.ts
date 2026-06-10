@@ -4,6 +4,7 @@ import type { BrainContext } from "@/types/assistant";
 import { useStreams } from "@/hooks/useStreams";
 import { useProjects } from "@/hooks/useProjects";
 import { useGoals } from "@/hooks/useGoals";
+import { useGoalPlan } from "@/hooks/useGoalPlan";
 import { usePeople } from "@/hooks/usePeople";
 import { useTasks } from "@/hooks/useTasks";
 import { useExercises, useExercisePerformances } from "@/hooks/useWorkouts";
@@ -18,6 +19,7 @@ import { useUiStore } from "@/store/uiStore";
  */
 export function useBrainContext(): BrainContext {
   const focusedReference = useUiStore((s) => s.assistantReference);
+  const focusedGoalId = focusedReference?.kind === "goal" ? focusedReference.id : "";
   const streams = useStreams();
   const projects = useProjects();
   const goals = useGoals();
@@ -25,6 +27,7 @@ export function useBrainContext(): BrainContext {
   const tasks = useTasks();
   const exercises = useExercises();
   const performances = useExercisePerformances();
+  const focusedGoalPlan = useGoalPlan(focusedGoalId);
 
   return useMemo<BrainContext>(
     () => {
@@ -122,6 +125,9 @@ export function useBrainContext(): BrainContext {
           targetValue: g.targetValue,
           targetDate: g.targetDate,
         })),
+        focusedGoalPlan: focusedGoalPlan.data
+          ? { goalId: focusedGoalPlan.data.goalId, contentMd: focusedGoalPlan.data.contentMd }
+          : null,
       };
     },
     [
@@ -138,6 +144,7 @@ export function useBrainContext(): BrainContext {
       tasks.isSuccess,
       exercises.data,
       performances.data,
+      focusedGoalPlan.data,
     ],
   );
 }

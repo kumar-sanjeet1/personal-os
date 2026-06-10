@@ -168,6 +168,26 @@ export function rescheduleTask(id: string, dueAt: string, note?: string): Promis
   return mutateTask(id, { due_at: dueAt }, { eventType: "rescheduled", note, after: { due_at: dueAt }, source: "pwa_chat" });
 }
 
+export function updateTaskFields(
+  id: string,
+  changes: {
+    title?: string | null;
+    description?: string | null;
+    priority?: Task["priority"] | null;
+    dueAt?: string | null;
+    effortMinutes?: number | null;
+  },
+  note?: string,
+): Promise<Task> {
+  const patch: TaskUpdate = {};
+  if (changes.title !== undefined && changes.title !== null) patch.title = changes.title;
+  if (changes.description !== undefined) patch.description = changes.description;
+  if (changes.priority !== undefined && changes.priority !== null) patch.priority = uiPriorityToDb(changes.priority);
+  if (changes.dueAt !== undefined) patch.due_at = changes.dueAt;
+  if (changes.effortMinutes !== undefined) patch.effort_minutes = changes.effortMinutes;
+  return mutateTask(id, patch, { eventType: "updated", note, after: patch as Record<string, unknown>, source: "pwa_chat" });
+}
+
 /** Note-only action: no status change, just an audit event. */
 export async function addTaskNote(id: string, ownerId: string, note: string): Promise<void> {
   if (DEMO) return demoAddTaskNote(id, note);

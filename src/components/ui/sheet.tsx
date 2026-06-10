@@ -82,6 +82,7 @@ const SheetContent = React.forwardRef<
   }
 
   function handlePointerDown(event: React.PointerEvent<HTMLButtonElement>) {
+    event.preventDefault();
     startSwipe(event.clientX, event.clientY);
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -114,7 +115,7 @@ const SheetContent = React.forwardRef<
           <button
             type="button"
             aria-label="Swipe down to close"
-            className="absolute left-1/2 top-2 z-30 flex h-6 w-20 -translate-x-1/2 items-start justify-center rounded-full pt-1 sm:hidden"
+            className="absolute left-1/2 top-1 z-30 flex h-9 w-28 -translate-x-1/2 touch-none cursor-grab items-start justify-center rounded-full pt-2 active:cursor-grabbing sm:hidden"
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
@@ -128,6 +129,7 @@ const SheetContent = React.forwardRef<
               if (touch) startSwipe(touch.clientX, touch.clientY);
             }}
             onTouchMove={(event) => {
+              event.preventDefault();
               const touch = event.touches[0];
               if (touch) moveSwipe(touch.clientX, touch.clientY);
             }}

@@ -21,6 +21,13 @@ const ACTION_META: Record<
   note: { verb: "Save note", placeholder: "Add a note to the timeline…" },
 };
 
+const BRAIN_SUGGESTIONS = [
+  "Change priority to High.",
+  "Move due date/time to tomorrow 7 PM.",
+  "Set effort to 30 minutes.",
+  "Improve title and description.",
+];
+
 export function TaskActionForm({
   task,
   action,
@@ -40,6 +47,12 @@ export function TaskActionForm({
 }) {
   const meta = ACTION_META[action];
   const disabled = submitting || (meta.requiresNote && !note.trim());
+
+  function applySuggestion(text: string) {
+    const prefix = note.trim();
+    onNoteChange(prefix ? `${prefix}\n${text}` : text);
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
@@ -61,6 +74,25 @@ export function TaskActionForm({
           placeholder={meta.placeholder}
           className="min-h-[120px]"
         />
+        {action === "postpone" && (
+          <div className="space-y-1.5">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+              Quick AI updates
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {BRAIN_SUGGESTIONS.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  onClick={() => applySuggestion(suggestion)}
+                  className="rounded-full border bg-card px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/30 hover:text-orbit-primary"
+                >
+                  {suggestion.replace(/\.$/, "")}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {meta.requiresNote && !note.trim() && (
           <p className="text-xs text-muted-foreground">
             Add a short instruction so Brain can make a useful, specific proposal.

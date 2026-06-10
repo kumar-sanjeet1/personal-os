@@ -92,6 +92,8 @@ export type ProposalChange =
         priority?: TaskPriority;
         dueAt?: string | null;
         due_at?: string | null;
+        effortMinutes?: number | null;
+        effort_minutes?: number | null;
         tags?: string[];
       };
     };

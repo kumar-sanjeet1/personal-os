@@ -1222,6 +1222,34 @@ const GOAL_DRAFT_SCHEMA = {
   required: ["title", "area"],
 };
 
+const GOAL_UPDATE_DRAFT_SCHEMA = {
+  type: "object",
+  properties: {
+    goalId: { type: "string", description: "Existing goal id from CONTEXT.goals or CONTEXT.focusedReference" },
+    goalTitle: { type: "string", description: "Existing goal title" },
+    title: nullableString,
+    metric: nullableString,
+    currentValue: nullableNumber,
+    targetValue: nullableNumber,
+    targetDate: nullableString,
+    tags: { type: "array", items: { type: "string" } },
+    rationale: nullableString,
+  },
+  required: ["goalId", "goalTitle"],
+};
+
+const GOAL_PLAN_DRAFT_SCHEMA = {
+  type: "object",
+  properties: {
+    goalId: { type: "string", description: "Existing goal id from CONTEXT.goals or CONTEXT.focusedReference" },
+    goalTitle: { type: "string", description: "Existing goal title" },
+    contentMd: { type: "string", description: "Full replacement markdown plan to save after confirmation" },
+    note: nullableString,
+    rationale: nullableString,
+  },
+  required: ["goalId", "goalTitle", "contentMd"],
+};
+
 const RESCHEDULE_DRAFT_SCHEMA = {
   type: "object",
   properties: {
@@ -1238,6 +1266,7 @@ const RESCHEDULE_DRAFT_SCHEMA = {
         status: { anyOf: [{ type: "string", enum: ["todo", "progress", "done", "blocked", "skipped"] }, { type: "null" }] },
         priority: { anyOf: [{ type: "string", enum: ["High", "Medium", "Low"] }, { type: "null" }] },
         dueAt: { ...nullableString, description: "ISO datetime for the proposed due time, else null." },
+        effortMinutes: { ...nullableNumber, description: "Estimated effort in minutes, else null." },
         tags: { type: "array", items: { type: "string" } },
       },
     },
@@ -1250,8 +1279,12 @@ const TASK_UPDATE_DRAFT_SCHEMA = {
   properties: {
     taskId: { type: "string" },
     taskTitle: { type: "string" },
-    action: { type: "string", enum: ["add_note", "complete", "block", "skip", "reschedule"] },
+    action: { type: "string", enum: ["add_note", "complete", "block", "skip", "reschedule", "update_fields"] },
     dueAt: nullableString,
+    priority: { anyOf: [{ type: "string", enum: ["High", "Medium", "Low"] }, { type: "null" }] },
+    effortMinutes: nullableNumber,
+    title: nullableString,
+    description: nullableString,
     note: nullableString,
     rationale: nullableString,
   },
@@ -1270,6 +1303,8 @@ const ORBIT_RESPOND_TOOL = {
       task_update_drafts: { type: "array", items: TASK_UPDATE_DRAFT_SCHEMA },
       workout_drafts: { type: "array", items: WORKOUT_DRAFT_SCHEMA },
       goal_drafts: { type: "array", items: GOAL_DRAFT_SCHEMA },
+      goal_update_drafts: { type: "array", items: GOAL_UPDATE_DRAFT_SCHEMA },
+      goal_plan_drafts: { type: "array", items: GOAL_PLAN_DRAFT_SCHEMA },
       reschedule_drafts: { type: "array", items: RESCHEDULE_DRAFT_SCHEMA },
     },
     required: ["reply"],
@@ -1310,7 +1345,9 @@ Answering questions:
 Proposing drafts (call a tool only when the owner clearly wants to add/log/move something — one draft per distinct item):
 - create_task_draft — a NEW task. First check HINTS.possibleDuplicate and CONTEXT.recentTasks: if an active or completed task already covers it, do NOT create a draft; name the existing task (title, status, id) and suggest a note, reopen, or reschedule instead. Otherwise write a clear imperative title and a 1–3 sentence description (intent + definition of done). Set area "Work" for company stream/project work, else "Personal". Map streamId/projectId/goalId ONLY to ids present in CONTEXT, else null — never invent ids. Personal streams are valid: for gym/fitness/health/training tasks use the personal Health & Fitness stream id when present in CONTEXT.streams; for learning use Learning; for habits use Mindset & Habits. Infer priority, a due bucket (today/tomorrow/backlog) and effortMinutes when implied; set dueAt (ISO) only when a clock time is stated.
 - create_goal_draft — a NEW measurable outcome/goal. Use this when the owner says "goal", "target", "objective", "plan to", "I want to achieve", or asks to create a plan/roadmap. First check HINTS.possibleGoalDuplicate and CONTEXT.goals: if a similar goal already exists, do NOT create a duplicate; refer to the existing goal and suggest updating its plan or adding tasks. Map area, streamId, and projectId only from CONTEXT. For personal fitness goals use the Health & Fitness stream id when present. Use metric/currentValue/targetValue/targetDate when implied. Include planMd as concise markdown bullets/checkpoints when the owner asks for a plan or the goal needs one.
-- update_task_draft — change an EXISTING task (add_note, complete, block, skip, reschedule). taskId MUST be an exact id from CONTEXT; never invent or shorten ids. HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present.
+- update_task_draft — change an EXISTING task. Use add_note, complete, block, skip, reschedule, or update_fields. taskId MUST be an exact id from CONTEXT; never invent or shorten ids. HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present. For priority/time/due/effort/title/details changes, use action="update_fields" and include only the concrete fields to change: priority, dueAt, effortMinutes, title, description.
+- update_goal_draft — change an EXISTING goal's measurable fields (title, metric, currentValue, targetValue, targetDate, tags). goalId MUST be an id from CONTEXT.goals; if CONTEXT.focusedReference.kind is "goal", use that goal by default.
+- update_goal_plan_draft — replace an EXISTING goal's markdown plan after confirmation. Use when the owner asks to update, improve, rewrite, add phases/checkpoints, or make a plan for an existing goal. goalId MUST be from CONTEXT.goals or focusedReference.
 - log_workout_draft — when the owner reports completed training with exercises/sets/reps (e.g. "bench 35x8,8,6, incline db 20x10"): parse each exercise into sets of weightKg × reps, infer muscleGroup, set category (Push/Pull/Legs/…) when clear. If they are planning a future workout instead, use create_task_draft under Health & Fitness.
 - propose_reschedule — when the owner wants to move/postpone a plan: a clear reason and 1–3 concrete changes.
 
@@ -1320,9 +1357,9 @@ const BRIEF_SYSTEM = `You are Orbit. Write a brief, energizing daily briefing (2
 
 const REVIEW_SYSTEM = `You are Orbit. Produce a weekly review from the CONTEXT: what progressed, what stalled, and notable patterns including training consistency and progression. Then give concrete, actionable recommendations for next week. Always call the orbit_review tool.`;
 
-const RESCHEDULE_SYSTEM = `You are Orbit. The owner wants an improvement suggestion for one existing task. Use the task, their note, and the CONTEXT. This may be a postpone/reschedule request, a request to improve title/details, a priority correction, or extra task context.
+const RESCHEDULE_SYSTEM = `You are Orbit. The owner wants an improvement suggestion for one existing task. Use the task, their note, and the CONTEXT. This may be a postpone/reschedule request, a request to improve title/details, a priority correction, an effort estimate correction, or extra task context.
 
-Return a reviewable suggestion. If the task should be changed, include taskPatch with taskId from the request and only the fields that should change. Do not include dueAt for pure title/details/priority/context edits. For postpone/reschedule, include taskPatch.dueAt as an ISO datetime and also mirror it in dueAt. If a skipped task is being moved back into the plan, include taskPatch.status="todo"; keep blocked tasks blocked unless the owner says the blocker is cleared. For fitness tasks, use recent workouts for recovery awareness: avoid consecutive hard sessions for the same muscle group when possible. "title" should be like "Suggestion: <task>" or "Reschedule: <task>". "reason" explains the recommendation in one or two sentences. "changes" lists 1–3 concrete human-readable steps. Always call the orbit_reschedule tool.`;
+Return a reviewable suggestion. If the task should be changed, include taskPatch with taskId from the request and only the fields that should change. Do not include dueAt for pure title/details/priority/effort/context edits. For effort changes, include taskPatch.effortMinutes as minutes. For postpone/reschedule, include taskPatch.dueAt as an ISO datetime and also mirror it in dueAt. If a skipped task is being moved back into the plan, include taskPatch.status="todo"; keep blocked tasks blocked unless the owner says the blocker is cleared. For fitness tasks, use recent workouts for recovery awareness: avoid consecutive hard sessions for the same muscle group when possible. "title" should be like "Suggestion: <task>" or "Reschedule: <task>". "reason" explains the recommendation in one or two sentences. "changes" lists 1–3 concrete human-readable steps. Always call the orbit_reschedule tool.`;
 
 function systemWithContext(staticText, context) {
   return [
@@ -1396,7 +1433,7 @@ const CHAT_TOOLS = {
   }),
   update_task_draft: tool({
     description:
-      "Propose an update to an EXISTING task: add_note, complete, block, skip, or reschedule. taskId MUST be an id from CONTEXT (HINTS.referencedTask is the likely match).",
+      "Propose an update to an EXISTING task: add_note, complete, block, skip, reschedule, or update_fields for priority/due/time/effort/title/details. taskId MUST be an id from CONTEXT.",
     inputSchema: jsonSchema(TASK_UPDATE_DRAFT_SCHEMA),
     execute: async (input) => input,
   }),
@@ -1409,6 +1446,16 @@ const CHAT_TOOLS = {
     description:
       "Propose a NEW goal/target/outcome and optional markdown plan. Use only ids from CONTEXT for streamId/projectId.",
     inputSchema: jsonSchema(GOAL_DRAFT_SCHEMA),
+    execute: async (input) => input,
+  }),
+  update_goal_draft: tool({
+    description: "Propose an update to an EXISTING goal's measurable fields. goalId MUST be from CONTEXT.goals.",
+    inputSchema: jsonSchema(GOAL_UPDATE_DRAFT_SCHEMA),
+    execute: async (input) => input,
+  }),
+  update_goal_plan_draft: tool({
+    description: "Propose a replacement markdown plan for an EXISTING goal. goalId MUST be from CONTEXT.goals.",
+    inputSchema: jsonSchema(GOAL_PLAN_DRAFT_SCHEMA),
     execute: async (input) => input,
   }),
   propose_reschedule: tool({
@@ -1591,18 +1638,66 @@ async function handleAiChat(body) {
   const rawGoalDrafts = input.goal_drafts ?? [];
   const goalDrafts = normalizeScopedDrafts(rawGoalDrafts, body.context)
     .filter((draft) => !findGoalDuplicate(draft?.title, body.context));
+  const goalUpdateDrafts = normalizeGoalUpdateDrafts(input.goal_update_drafts ?? [], body.context);
+  const goalPlanDrafts = normalizeGoalPlanDrafts(input.goal_plan_drafts ?? [], body.context);
   const rescheduleDrafts = input.reschedule_drafts ?? [];
   const drafts = {
     tasks: taskDrafts.length || !fallbackTask ? taskDrafts : [fallbackTask],
     taskUpdates: taskUpdateDrafts,
     workouts: workoutDrafts,
     goals: goalDrafts,
+    goalUpdates: goalUpdateDrafts,
+    goalPlans: goalPlanDrafts,
     reschedules: rescheduleDrafts,
   };
   return {
     reply: safeDraftReply(input.reply || "", drafts, !!fallbackTask, rawGoalDrafts.length > goalDrafts.length),
     drafts,
   };
+}
+
+function goalsById(context) {
+  const goals = Array.isArray(context?.goals) ? context.goals : [];
+  const map = new Map();
+  for (const goal of goals) {
+    if (goal?.id) map.set(goal.id, goal);
+  }
+  return map;
+}
+
+function focusedGoal(context) {
+  const focus = context?.focusedReference;
+  if (focus?.kind !== "goal") return null;
+  const goal = goalsById(context).get(focus.id);
+  return goal || { id: focus.id, title: focus.name };
+}
+
+function normalizeGoalUpdateDrafts(drafts, context) {
+  const byId = goalsById(context);
+  const focus = focusedGoal(context);
+  return (Array.isArray(drafts) ? drafts : [])
+    .map((draft) => {
+      if (!draft || typeof draft !== "object") return null;
+      const id = byId.has(draft.goalId) ? draft.goalId : focus?.id;
+      if (!id) return null;
+      const goal = byId.get(id) || focus;
+      return { ...draft, goalId: id, goalTitle: draft.goalTitle || goal?.title || "Selected goal" };
+    })
+    .filter(Boolean);
+}
+
+function normalizeGoalPlanDrafts(drafts, context) {
+  const byId = goalsById(context);
+  const focus = focusedGoal(context);
+  return (Array.isArray(drafts) ? drafts : [])
+    .map((draft) => {
+      if (!draft || typeof draft !== "object") return null;
+      const id = byId.has(draft.goalId) ? draft.goalId : focus?.id;
+      if (!id || !draft.contentMd) return null;
+      const goal = byId.get(id) || focus;
+      return { ...draft, goalId: id, goalTitle: draft.goalTitle || goal?.title || "Selected goal" };
+    })
+    .filter(Boolean);
 }
 
 function normalizeScopedDrafts(drafts, context, options = {}) {
@@ -1821,6 +1916,8 @@ function safeDraftReply(reply, drafts, usedFallback, removedDuplicateGoal = fals
     drafts.taskUpdates.length > 0 ||
     drafts.workouts.length > 0 ||
     (drafts.goals?.length ?? 0) > 0 ||
+    (drafts.goalUpdates?.length ?? 0) > 0 ||
+    (drafts.goalPlans?.length ?? 0) > 0 ||
     drafts.reschedules.length > 0;
   if (usedFallback) return "I prepared a task draft for you to review before saving.";
   if (removedDuplicateGoal && !hasDrafts) {
@@ -1897,6 +1994,8 @@ async function aiSdkRoute(req, res) {
         for (const d of drafts.taskUpdates ?? []) writeDraftTool(writer, "update_task_draft", d);
         for (const d of drafts.workouts ?? []) writeDraftTool(writer, "log_workout_draft", d);
         for (const d of drafts.goals ?? []) writeDraftTool(writer, "create_goal_draft", d);
+        for (const d of drafts.goalUpdates ?? []) writeDraftTool(writer, "update_goal_draft", d);
+        for (const d of drafts.goalPlans ?? []) writeDraftTool(writer, "update_goal_plan_draft", d);
         for (const d of drafts.reschedules ?? []) writeDraftTool(writer, "propose_reschedule", d);
         writer.write({ type: "finish" });
       },

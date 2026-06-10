@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
+import { ContextBrainButton } from "@/features/assistant/ContextBrainButton";
 import { formatDue } from "@/lib/dateUtils";
 
 function sourceBadgeLabel(source: string): string {
@@ -131,6 +132,17 @@ export function GoalDetail() {
             <div className="shrink-0">
               <ProgressRing value={goal.progress} size={52} stroke={5} />
             </div>
+            <ContextBrainButton
+              reference={{
+                kind: "goal",
+                id: goal.id,
+                name: goal.title,
+                area: isWork ? "work" : "personal",
+                streamId: goal.streamId,
+                projectId: goal.projectId,
+              }}
+              label="Ask Brain"
+            />
           </div>
         </CardContent>
       </Card>

@@ -72,6 +72,7 @@ export type RescheduleDraft = {
     status?: "todo" | "progress" | "done" | "blocked" | "skipped";
     priority?: TaskPriority;
     dueAt?: string | null;
+    effortMinutes?: number | null;
     tags?: string[];
   } | null;
 };
@@ -79,8 +80,32 @@ export type RescheduleDraft = {
 export type TaskUpdateDraft = {
   taskId: string;
   taskTitle: string;
-  action: "add_note" | "complete" | "block" | "skip" | "reschedule";
+  action: "add_note" | "complete" | "block" | "skip" | "reschedule" | "update_fields";
   dueAt?: string | null;
+  priority?: TaskPriority | null;
+  effortMinutes?: number | null;
+  title?: string | null;
+  description?: string | null;
+  note?: string | null;
+  rationale?: string | null;
+};
+
+export type GoalUpdateDraft = {
+  goalId: string;
+  goalTitle: string;
+  title?: string | null;
+  metric?: string | null;
+  currentValue?: number | null;
+  targetValue?: number | null;
+  targetDate?: string | null;
+  tags?: string[];
+  rationale?: string | null;
+};
+
+export type GoalPlanDraft = {
+  goalId: string;
+  goalTitle: string;
+  contentMd: string;
   note?: string | null;
   rationale?: string | null;
 };
@@ -90,6 +115,8 @@ export type AssistantDrafts = {
   taskUpdates: TaskUpdateDraft[];
   workouts: WorkoutDraft[];
   goals: GoalDraft[];
+  goalUpdates: GoalUpdateDraft[];
+  goalPlans: GoalPlanDraft[];
   reschedules: RescheduleDraft[];
 };
 
@@ -163,4 +190,5 @@ export type BrainContext = {
   openTasks?: BrainContext["recentTasks"];
   focusedTasks?: BrainContext["recentTasks"];
   focusedGoals?: BrainContext["goals"];
+  focusedGoalPlan?: { goalId: string; contentMd: string } | null;
 };

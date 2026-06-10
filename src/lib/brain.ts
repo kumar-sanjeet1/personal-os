@@ -80,6 +80,8 @@ export function fetchReschedule(
     description?: string | null;
     status?: string;
     priority?: string;
+    effort?: string;
+    effortMinutes?: number | null;
     area?: string;
     due?: string;
     dueAt?: string | null;

@@ -1,9 +1,11 @@
 import { makeAssistantToolUI } from "@assistant-ui/react";
-import { CalendarClock, Dumbbell, FilePenLine, ListPlus, Target, type LucideIcon } from "lucide-react";
+import { CalendarClock, ClipboardList, Dumbbell, FilePenLine, ListPlus, Target, type LucideIcon } from "lucide-react";
 
 import type {
   RescheduleDraft,
   GoalDraft,
+  GoalPlanDraft,
+  GoalUpdateDraft,
   TaskDraft,
   TaskUpdateDraft,
   WorkoutDraft,
@@ -15,6 +17,8 @@ import { TaskUpdateDraftCard } from "@/features/assistant/TaskUpdateDraftCard";
 import { WorkoutDraftCard } from "@/features/assistant/WorkoutDraftCard";
 import { RescheduleDraftCard } from "@/features/assistant/RescheduleDraftCard";
 import { GoalDraftCard } from "@/features/assistant/GoalDraftCard";
+import { GoalUpdateDraftCard } from "@/features/assistant/GoalUpdateDraftCard";
+import { GoalPlanDraftCard } from "@/features/assistant/GoalPlanDraftCard";
 
 /**
  * Draft cards are rendered as assistant-ui generative UI: the Brain streams a
@@ -90,6 +94,26 @@ export const CreateGoalDraftToolUI = makeAssistantToolUI<GoalDraft, GoalDraft>({
     ),
 });
 
+export const UpdateGoalDraftToolUI = makeAssistantToolUI<GoalUpdateDraft, GoalUpdateDraft>({
+  toolName: "update_goal_draft",
+  render: ({ args, result, status }) =>
+    isReady(result, status) ? (
+      <GoalUpdateDraftCard draft={(result ?? args) as GoalUpdateDraft} />
+    ) : (
+      <DraftSkeleton accent="green" icon={Target} label="Goal update" />
+    ),
+});
+
+export const UpdateGoalPlanDraftToolUI = makeAssistantToolUI<GoalPlanDraft, GoalPlanDraft>({
+  toolName: "update_goal_plan_draft",
+  render: ({ args, result, status }) =>
+    isReady(result, status) ? (
+      <GoalPlanDraftCard draft={(result ?? args) as GoalPlanDraft} />
+    ) : (
+      <DraftSkeleton accent="violet" icon={ClipboardList} label="Goal plan" />
+    ),
+});
+
 export const ProposeRescheduleToolUI = makeAssistantToolUI<RescheduleDraft, RescheduleDraft>({
   toolName: "propose_reschedule",
   render: ({ args, result, status }) =>
@@ -108,6 +132,8 @@ export function BrainToolUIs() {
       <UpdateTaskDraftToolUI />
       <LogWorkoutDraftToolUI />
       <CreateGoalDraftToolUI />
+      <UpdateGoalDraftToolUI />
+      <UpdateGoalPlanDraftToolUI />
       <ProposeRescheduleToolUI />
     </>
   );
