@@ -31,12 +31,27 @@ function rememberSent(id: string) {
   window.localStorage.setItem(SENT_KEY, JSON.stringify([...set].slice(-200)));
 }
 
-function notifyOnce(id: string, title: string, body: string) {
+async function notifyOnce(id: string, title: string, body: string) {
   if (!canNotify() || Notification.permission !== "granted") return;
   const sent = sentSet();
   if (sent.has(id)) return;
-  new Notification(title, { body, icon: "/orbit-icon.svg" });
-  rememberSent(id);
+  try {
+    const registration = "serviceWorker" in navigator ? await navigator.serviceWorker.ready.catch(() => null) : null;
+    if (registration?.showNotification) {
+      await registration.showNotification(title, {
+        body,
+        icon: "/orbit-icon.svg",
+        badge: "/orbit-icon.svg",
+        tag: id,
+      });
+    } else {
+      new Notification(title, { body, icon: "/orbit-icon.svg", tag: id });
+    }
+    rememberSent(id);
+  } catch (error) {
+    console.warn("Local reminder notification unavailable:", error);
+    rememberSent(id);
+  }
 }
 
 function weekStamp(date = new Date()): string {
@@ -76,24 +91,24 @@ export function LocalReminderPrompt() {
       const due = new Date(task.dueAt).getTime();
       if (Number.isNaN(due)) continue;
       if (due >= now && due - now <= 30 * 60_000) {
-        notifyOnce(`due:${task.id}:${task.dueAt}`, `Due soon: ${task.title}`, task.time ? `At ${task.time}` : "Due in the next 30 minutes.");
+        void notifyOnce(`due:${task.id}:${task.dueAt}`, `Due soon: ${task.title}`, task.time ? `At ${task.time}` : "Due in the next 30 minutes.");
       }
       if (task.priority === "High" && isOverdue(task.dueAt)) {
-        notifyOnce(`overdue:${task.id}:${task.dueAt}`, `High-priority overdue: ${task.title}`, "Decide whether to complete, reschedule, block, or shrink it.");
+        void notifyOnce(`overdue:${task.id}:${task.dueAt}`, `High-priority overdue: ${task.title}`, "Decide whether to complete, reschedule, block, or shrink it.");
       }
     }
     for (const person of people.data ?? []) {
       if (!person.followUpAt) continue;
       const due = new Date(person.followUpAt).getTime();
       if (!Number.isNaN(due) && due <= now) {
-        notifyOnce(`follow:${person.id}:${person.followUpAt}`, `Follow up with ${person.name}`, person.role ?? "Delegated follow-up is due.");
+        void notifyOnce(`follow:${person.id}:${person.followUpAt}`, `Follow up with ${person.name}`, person.role ?? "Delegated follow-up is due.");
       }
     }
     const day = new Date().getDay();
     const hour = new Date().getHours();
     const stamp = weekStamp();
     if (day === 0 && hour >= 16 && window.localStorage.getItem(REVIEW_KEY) !== stamp) {
-      notifyOnce(`weekly-review:${stamp}`, "Weekly review time", "Review plans, stale goals, and next-week focus in Orbit.");
+      void notifyOnce(`weekly-review:${stamp}`, "Weekly review time", "Review plans, stale goals, and next-week focus in Orbit.");
       window.localStorage.setItem(REVIEW_KEY, stamp);
     }
   }, [people.data, permission, tasks.data]);
