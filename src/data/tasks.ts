@@ -55,6 +55,49 @@ function dueAtFor(due: CapturePayload["due"]): string | null {
   return d.toISOString();
 }
 
+async function resolveWorkAreaId(ownerId: string): Promise<string> {
+  const { data, error } = await supabase
+    .from("areas")
+    .select("id")
+    .eq("owner_id", ownerId)
+    .eq("kind", "work")
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(`Failed to resolve work area: ${error.message}`);
+  if (data?.id) return data.id;
+
+  const { data: created, error: createError } = await supabase
+    .from("areas")
+    .insert({ owner_id: ownerId, name: "Work", kind: "work" })
+    .select("id")
+    .single();
+  if (createError) throw new Error(`Failed to create work area: ${createError.message}`);
+  return created.id;
+}
+
+async function resolveDefaultWorkStreamId(ownerId: string): Promise<string> {
+  const workAreaId = await resolveWorkAreaId(ownerId);
+  const { data, error } = await supabase
+    .from("streams")
+    .select("id,name")
+    .eq("owner_id", ownerId)
+    .eq("area_id", workAreaId)
+    .order("created_at", { ascending: true })
+    .limit(1);
+  if (error) throw new Error(`Failed to resolve default work stream: ${error.message}`);
+  const preferred = data?.find((stream) => /^(inbox|operations|ops)$/i.test(stream.name)) ?? data?.[0];
+  if (preferred?.id) return preferred.id;
+
+  const { data: created, error: createError } = await supabase
+    .from("streams")
+    .insert({ owner_id: ownerId, area_id: workAreaId, name: "Operations", color: "#2563eb" })
+    .select("id")
+    .single();
+  if (createError) throw new Error(`Failed to create default work stream: ${createError.message}`);
+  return created.id;
+}
+
 export async function fetchTasks(filters: TaskFilters = {}): Promise<Task[]> {
   if (DEMO) return demoFetchTasks(filters);
   let q = supabase.from("tasks").select(TASK_SELECT).order("due_at", { ascending: true, nullsFirst: false });
@@ -196,13 +239,18 @@ export async function addTaskNote(id: string, ownerId: string, note: string): Pr
 
 export async function createTask(ownerId: string, payload: CapturePayload): Promise<Task> {
   if (DEMO) return demoCreateTask(payload);
+  const streamId =
+    payload.streamId ??
+    (payload.area === "Work" && !payload.projectId && !payload.goalId
+      ? await resolveDefaultWorkStreamId(ownerId)
+      : null);
   const { data, error } = await supabase
     .from("tasks")
     .insert({
       owner_id: ownerId,
       title: payload.title.trim(),
       description: payload.description ?? null,
-      stream_id: payload.streamId ?? null,
+      stream_id: streamId,
       project_id: payload.projectId ?? null,
       goal_id: payload.goalId ?? null,
       status: "todo",

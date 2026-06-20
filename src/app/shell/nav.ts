@@ -30,3 +30,15 @@ export const NAV_ITEMS: NavItem[] = [
 export const MOBILE_MORE_ITEMS = NAV_ITEMS.filter((n) =>
   ["goals", "backlog", "people", "reviews", "brain"].includes(n.id),
 );
+
+export function navItemsForSession(isWorkspaceOwner = true): NavItem[] {
+  return isWorkspaceOwner
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter((item) => !["personal", "reviews"].includes(item.id));
+}
+
+export function mobileMoreItemsForSession(isWorkspaceOwner = true): NavItem[] {
+  return navItemsForSession(isWorkspaceOwner).filter((n) =>
+    ["goals", "backlog", "people", "reviews", "brain"].includes(n.id),
+  );
+}

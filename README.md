@@ -127,6 +127,17 @@ in-memory for local development. Replace those repository functions with
 Supabase queries after applying `supabase/schema.sql`; preserve the HTTP and MCP
 contracts.
 
+## Team sharing
+
+Orbit supports a lightweight team mode: each teammate signs in with their own
+Supabase Auth user, shares the company work board, and keeps their own Brain
+Inbox, Coach queue, daily brief, and local chat transcript. Personal navigation
+is hidden for non-owner team members and personal-area data remains owner-only
+through RLS.
+
+See [`docs/team-sessions-v1.md`](./docs/team-sessions-v1.md) for the Supabase
+setup SQL and current limits.
+
 ## OpenClaw production handoff
 
 See [`OPENCLAW_ARCHITECTURE.md`](./OPENCLAW_ARCHITECTURE.md) for the full

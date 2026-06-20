@@ -5,12 +5,15 @@ import { Button } from "@/components/ui/button";
 import { NAV_ITEMS } from "@/app/shell/nav";
 import { longDate } from "@/lib/dateUtils";
 import { useUiStore } from "@/store/uiStore";
+import { useOrbitSession } from "@/hooks/useOrbitSession";
 
 export function TopBar() {
   const { pathname } = useLocation();
   const current = NAV_ITEMS.find((n) => n.path === pathname) ?? NAV_ITEMS[0];
   const openCapture = useUiStore((s) => s.openCapture);
   const openChat = useUiStore((s) => s.openChat);
+  const orbit = useOrbitSession();
+  const actor = orbit.data;
 
   return (
     <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b bg-background/80 px-4 backdrop-blur lg:px-6">
@@ -23,6 +26,14 @@ export function TopBar() {
         </h1>
       </div>
       <div className="flex items-center gap-2">
+        {actor && (
+          <div className="hidden max-w-[160px] rounded-full border bg-card px-3 py-1 text-right text-[11px] leading-tight sm:block">
+            <div className="truncate font-semibold text-foreground">{actor.displayName}</div>
+            <div className="truncate text-muted-foreground">
+              {actor.isWorkspaceOwner ? "Owner session" : `${actor.role} session`}
+            </div>
+          </div>
+        )}
         <Button
           variant="outline"
           size="icon"

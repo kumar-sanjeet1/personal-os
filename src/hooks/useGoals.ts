@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { createGoal, deleteGoal, fetchGoals, updateGoal, type GoalUpdatePayload } from "@/data/goals";
 import { upsertGoalPlan } from "@/data/goalPlans";
-import { useAuth } from "@/hooks/useAuth";
+import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
 import type { GoalCapturePayload } from "@/types/forms";
 
 export function useGoals() {
@@ -19,14 +19,15 @@ export function useProjectGoals(projectId: string) {
 
 export function useCreateGoal() {
   const qc = useQueryClient();
-  const { user } = useAuth();
+  const { ownerId, canWrite } = useWorkspaceOwnerId();
 
   return useMutation({
     mutationFn: async (payload: GoalCapturePayload) => {
-      if (!user) throw new Error("You must be signed in to create a goal.");
-      const goal = await createGoal(user.id, payload);
+      if (!ownerId) throw new Error("You must be signed in to create a goal.");
+      if (!canWrite) throw new Error("You only have viewer access to this Orbit workspace.");
+      const goal = await createGoal(ownerId, payload);
       if (payload.planMd?.trim()) {
-        await upsertGoalPlan(user.id, goal.id, payload.planMd.trim(), "Created from Orbit Brain draft");
+        await upsertGoalPlan(ownerId, goal.id, payload.planMd.trim(), "Created from Orbit Brain draft");
       }
       return goal;
     },

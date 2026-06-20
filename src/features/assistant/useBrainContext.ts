@@ -11,6 +11,18 @@ import { useExercises, useExercisePerformances } from "@/hooks/useWorkouts";
 import { isOverdue, isToday, isTomorrow, localIsoDate } from "@/lib/dateUtils";
 import type { Task } from "@/types/domain";
 import { useUiStore } from "@/store/uiStore";
+import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
+
+function norm(value: string | null | undefined): string {
+  return (value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function isLikelyMine(taskOwner: string | null | undefined, actorName: string): boolean {
+  const owner = norm(taskOwner);
+  const actor = norm(actorName);
+  if (!owner || !actor || owner === "you") return false;
+  return owner === actor || owner.includes(actor) || actor.includes(owner);
+}
 
 /**
  * Assemble the context the Brain server needs to map names → real ids and reason
@@ -19,6 +31,7 @@ import { useUiStore } from "@/store/uiStore";
  */
 export function useBrainContext(): BrainContext {
   const focusedReference = useUiStore((s) => s.assistantReference);
+  const actor = useWorkspaceOwnerId();
   const focusedGoalId = focusedReference?.kind === "goal" ? focusedReference.id : "";
   const streams = useStreams();
   const projects = useProjects();
@@ -33,6 +46,7 @@ export function useBrainContext(): BrainContext {
     () => {
       const allTasks = tasks.data ?? [];
       const openTasks = allTasks.filter((task) => !["done", "skipped"].includes(task.status));
+      const actorTasks = openTasks.filter((task) => isLikelyMine(task.owner, actor.displayName));
       const focusedTasks = focusedReference
         ? allTasks.filter((task) => {
             if (focusedReference.kind === "stream") return task.streamId === focusedReference.id;
@@ -67,6 +81,7 @@ export function useBrainContext(): BrainContext {
         due: task.due,
         time: task.time,
         effort: task.effort,
+        owner: task.owner,
         stream: task.stream,
         project: task.project,
         goal: task.goal ?? null,
@@ -77,6 +92,14 @@ export function useBrainContext(): BrainContext {
         today: localIsoDate(),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+        actor: {
+          userId: actor.currentUserId,
+          displayName: actor.displayName,
+          role: actor.role,
+          workspaceOwnerId: actor.ownerId,
+          canWrite: actor.canWrite,
+          isWorkspaceOwner: actor.ownerId === actor.currentUserId,
+        },
         focusedReference,
         sourceStatus: {
           tasksLoaded: tasks.isSuccess,
@@ -114,6 +137,7 @@ export function useBrainContext(): BrainContext {
         todayTasks: openTasks.filter((task) => isToday(task.dueAt)).slice(0, 30).map(toTaskContext),
         tomorrowTasks: openTasks.filter((task) => isTomorrow(task.dueAt)).slice(0, 30).map(toTaskContext),
         openTasks: openTasks.slice(0, 60).map(toTaskContext),
+        myTasks: actorTasks.slice(0, 60).map(toTaskContext),
         focusedTasks: focusedTasks.slice(0, 60).map(toTaskContext),
         focusedGoals: focusedGoals.slice(0, 30).map((g) => ({
           id: g.id,
@@ -132,6 +156,11 @@ export function useBrainContext(): BrainContext {
     },
     [
       focusedReference,
+      actor.currentUserId,
+      actor.displayName,
+      actor.role,
+      actor.ownerId,
+      actor.canWrite,
       streams.data,
       streams.isSuccess,
       projects.data,

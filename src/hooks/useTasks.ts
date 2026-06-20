@@ -15,7 +15,7 @@ import {
 } from "@/data/tasks";
 import type { CapturePayload } from "@/types/forms";
 import type { Task, TaskStatus } from "@/types/domain";
-import { useAuth } from "@/hooks/useAuth";
+import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
 
 export const taskKeys = {
   all: ["tasks"] as const,
@@ -121,11 +121,11 @@ export function useUpdateTaskFields() {
 
 export function useAddTaskNote() {
   const qc = useQueryClient();
-  const { user } = useAuth();
+  const { ownerId } = useWorkspaceOwnerId();
   return useMutation({
     mutationFn: ({ id, note }: { id: string; note: string }) => {
-      if (!user) throw new Error("You must be signed in to add a note.");
-      return addTaskNote(id, user.id, note);
+      if (!ownerId) throw new Error("You must be signed in to add a note.");
+      return addTaskNote(id, ownerId, note);
     },
     onSuccess: (_data, { id }) => qc.invalidateQueries({ queryKey: taskKeys.events(id) }),
   });
@@ -133,11 +133,12 @@ export function useAddTaskNote() {
 
 export function useCreateTask() {
   const qc = useQueryClient();
-  const { user } = useAuth();
+  const { ownerId, canWrite } = useWorkspaceOwnerId();
   return useMutation({
     mutationFn: (payload: CapturePayload) => {
-      if (!user) throw new Error("You must be signed in to create a task.");
-      return createTask(user.id, payload);
+      if (!ownerId) throw new Error("You must be signed in to create a task.");
+      if (!canWrite) throw new Error("You only have viewer access to this Orbit workspace.");
+      return createTask(ownerId, payload);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: taskKeys.all });

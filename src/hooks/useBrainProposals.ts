@@ -4,6 +4,7 @@ import { fetchProposals, createProposal, decideProposal } from "@/data/brain-pro
 import type { ProposalChange } from "@/types/domain";
 import type { ProposalDecision } from "@/types/forms";
 import { useAuth } from "@/hooks/useAuth";
+import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
 
 export const proposalKeys = {
   all: ["brain_proposals"] as const,
@@ -34,10 +35,11 @@ export function useCreateProposal() {
 export function useDecideProposal() {
   const qc = useQueryClient();
   const { user } = useAuth();
+  const { ownerId: workspaceOwnerId } = useWorkspaceOwnerId();
   return useMutation({
     mutationFn: ({ id, decision }: { id: string; decision: ProposalDecision }) => {
       if (!user) throw new Error("You must be signed in.");
-      return decideProposal(id, decision, user.id);
+      return decideProposal(id, decision, user.id, workspaceOwnerId ?? user.id);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: proposalKeys.all });

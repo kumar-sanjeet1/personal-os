@@ -15,6 +15,7 @@ import type { OrbitChatMessage } from "@/types/assistant";
 import type { TaskArea } from "@/types/domain";
 import { useUiStore } from "@/store/uiStore";
 import { useCreateTask } from "@/hooks/useTasks";
+import { useAuth } from "@/hooks/useAuth";
 import { brainApiUrl, brainAuthHeaders, brainConfigured } from "@/lib/brain";
 import { useBrainContext } from "@/features/assistant/useBrainContext";
 import { useKeyboardInset } from "@/features/assistant/useKeyboardInset";
@@ -25,6 +26,10 @@ import { BrainToolUIs } from "@/features/assistant/tools";
 // Bumped key so older persisted history (v1) is ignored rather than mis-parsed.
 const CHAT_STORAGE_KEY = "orbit.brain.chat.v2";
 
+function chatStorageKey(userId?: string | null) {
+  return userId ? `${CHAT_STORAGE_KEY}.${userId}` : `${CHAT_STORAGE_KEY}.anonymous`;
+}
+
 function textOnlyMessage(message: OrbitChatMessage): OrbitChatMessage {
   return {
     ...message,
@@ -32,10 +37,10 @@ function textOnlyMessage(message: OrbitChatMessage): OrbitChatMessage {
   };
 }
 
-function readStoredChatMessages(): OrbitChatMessage[] {
+function readStoredChatMessages(storageKey: string): OrbitChatMessage[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(CHAT_STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
@@ -55,23 +60,25 @@ function readStoredChatMessages(): OrbitChatMessage[] {
   }
 }
 
-function persistChatMessages(messages: OrbitChatMessage[]) {
+function persistChatMessages(storageKey: string, messages: OrbitChatMessage[]) {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(
-    CHAT_STORAGE_KEY,
+    storageKey,
     JSON.stringify(messages.map(textOnlyMessage).slice(-80)),
   );
 }
 
 export function AssistantChat() {
   const open = useUiStore((s) => s.assistantOpen);
+  const { user } = useAuth();
   const close = useUiStore((s) => s.closeAssistant);
   const reference = useUiStore((s) => s.assistantReference);
   const clearReference = useUiStore((s) => s.clearAssistantReference);
   const context = useBrainContext();
   const contextRef = useRef(context);
   contextRef.current = context;
-  const initialMessages = useMemo(readStoredChatMessages, []);
+  const storageKey = chatStorageKey(user?.id);
+  const initialMessages = useMemo(() => readStoredChatMessages(storageKey), [storageKey]);
 
   const transport = useMemo(
     () =>
@@ -106,12 +113,12 @@ export function AssistantChat() {
   const keyboardInset = useKeyboardInset();
 
   useEffect(() => {
-    persistChatMessages(chat.messages);
-  }, [chat.messages]);
+    persistChatMessages(storageKey, chat.messages);
+  }, [chat.messages, storageKey]);
 
   function clearChat() {
     chat.setMessages([]);
-    window.localStorage.removeItem(CHAT_STORAGE_KEY);
+    window.localStorage.removeItem(storageKey);
   }
 
   return (

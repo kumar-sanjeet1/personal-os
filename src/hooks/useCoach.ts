@@ -6,6 +6,7 @@ import {
   updateCoachNotificationStatus,
 } from "@/data/coach";
 import { useAuth } from "@/hooks/useAuth";
+import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
 
 export const coachKeys = {
   all: ["coach_notifications"] as const,
@@ -24,10 +25,11 @@ export function useCoachNotifications(
 export function useRunOrbitCoach() {
   const qc = useQueryClient();
   const { user } = useAuth();
+  const { ownerId: workspaceOwnerId } = useWorkspaceOwnerId();
   return useMutation({
     mutationFn: () => {
       if (!user) throw new Error("You must be signed in to run Orbit Coach.");
-      return runOrbitCoach(user.id);
+      return runOrbitCoach(user.id, workspaceOwnerId ?? user.id);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: coachKeys.all });

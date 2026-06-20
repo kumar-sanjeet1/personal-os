@@ -3,12 +3,15 @@ import { LogOut } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { signOut } from "@/lib/auth";
-import { NAV_ITEMS } from "@/app/shell/nav";
+import { navItemsForSession } from "@/app/shell/nav";
 import { useBrainProposals } from "@/hooks/useBrainProposals";
+import { useOrbitSession } from "@/hooks/useOrbitSession";
 
 export function Sidebar() {
   const { data: pending } = useBrainProposals({ status: "pending" });
+  const orbit = useOrbitSession();
   const pendingCount = pending?.length ?? 0;
+  const navItems = navItemsForSession(orbit.data?.isWorkspaceOwner === true);
 
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-[220px] flex-col bg-orbit-nav text-white/90 lg:flex">
@@ -18,7 +21,7 @@ export function Sidebar() {
       </div>
 
       <nav className="flex-1 space-y-1 px-3">
-        {NAV_ITEMS.map(({ id, label, path, icon: Icon }) => (
+        {navItems.map(({ id, label, path, icon: Icon }) => (
           <NavLink
             key={id}
             to={path}

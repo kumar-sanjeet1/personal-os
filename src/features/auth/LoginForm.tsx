@@ -32,7 +32,9 @@ export function LoginForm() {
             Orbit OS
           </div>
           <h1 className="text-xl font-semibold tracking-tight">Welcome back</h1>
-          <p className="text-sm text-muted-foreground">Sign in to your command center.</p>
+          <p className="text-sm text-muted-foreground">
+            Sign in to your company command center. Your Brain chat, Coach, and Inbox stay in your own session.
+          </p>
         </div>
         <form onSubmit={onSubmit} className="space-y-4">
           <div className="space-y-1.5">

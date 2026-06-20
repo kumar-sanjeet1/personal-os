@@ -130,7 +130,7 @@ export async function updateCoachNotificationStatus(
   if (error) throw new Error(`Failed to update coach notification: ${error.message}`);
 }
 
-export async function runOrbitCoach(ownerId: string): Promise<CoachRunResult> {
+export async function runOrbitCoach(ownerId: string, workspaceOwnerId = ownerId): Promise<CoachRunResult> {
   if (DEMO) return { createdNotifications: 0, createdTasks: 0, skippedDuplicates: 0 };
 
   const [tasks, goals, people, proposals, projects] = await Promise.all([
@@ -156,7 +156,7 @@ export async function runOrbitCoach(ownerId: string): Promise<CoachRunResult> {
   const { data: recentEvents, error: eventError } = await supabase
     .from("task_events")
     .select("task_id,event_type,created_at,task:tasks!inner ( id, title, project_id, stream_id, owner_id )")
-    .eq("task.owner_id", ownerId)
+    .eq("task.owner_id", workspaceOwnerId)
     .order("created_at", { ascending: false })
     .limit(300);
   if (eventError) throw new Error(`Failed to load Coach activity: ${eventError.message}`);
@@ -325,7 +325,7 @@ export async function runOrbitCoach(ownerId: string): Promise<CoachRunResult> {
       const checkInTag = `coach:goal-checkin:${goal.id}:${weekKey()}`;
       const alreadyHasCheckIn = tasks.some((task) => task.goalId === goal.id && task.tag === checkInTag);
       if (!alreadyHasCheckIn) {
-        await createTask(ownerId, {
+        await createTask(workspaceOwnerId, {
           title: `Log progress for ${goal.title}`,
           description: "Auto-created by Orbit Coach so this goal has one concrete weekly progress checkpoint.",
           area: String(goal.area) === "Work" ? "Work" : "Personal",

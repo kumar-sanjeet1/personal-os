@@ -10,7 +10,7 @@ import { brainConfigured, fetchBrief, fetchWeeklyReview } from "@/lib/brain";
  */
 export function useDailyBrief(context: BrainContext) {
   return useQuery({
-    queryKey: ["brain", "brief", context.today],
+    queryKey: ["brain", "brief", context.today, context.actor?.userId ?? "anonymous"],
     queryFn: () => fetchBrief(context),
     enabled: brainConfigured,
     staleTime: 1000 * 60 * 30,

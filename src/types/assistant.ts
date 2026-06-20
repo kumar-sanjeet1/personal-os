@@ -139,6 +139,14 @@ export type BrainContext = {
   today: string;
   timeZone?: string;
   timezoneOffsetMinutes?: number;
+  actor?: {
+    userId: string | null;
+    displayName: string;
+    role: string;
+    workspaceOwnerId: string | null;
+    canWrite: boolean;
+    isWorkspaceOwner: boolean;
+  };
   focusedReference?: AssistantReference | null;
   sourceStatus?: {
     tasksLoaded: boolean;
@@ -187,6 +195,7 @@ export type BrainContext = {
     due?: string;
     time?: string;
     effort?: string;
+    owner?: string;
     stream?: string;
     project?: string;
     goal?: string | null;
@@ -195,6 +204,7 @@ export type BrainContext = {
   todayTasks?: BrainContext["recentTasks"];
   tomorrowTasks?: BrainContext["recentTasks"];
   openTasks?: BrainContext["recentTasks"];
+  myTasks?: BrainContext["recentTasks"];
   focusedTasks?: BrainContext["recentTasks"];
   focusedGoals?: BrainContext["goals"];
   focusedGoalPlan?: { goalId: string; contentMd: string } | null;

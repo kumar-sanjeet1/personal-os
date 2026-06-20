@@ -22,6 +22,30 @@ export interface Database {
         Update: { id?: string; owner_id?: string; name?: string; kind?: string; created_at?: string };
         Relationships: [];
       };
+      profiles: {
+        Row: { id: string; email: string | null; display_name: string; role: string; active: boolean; created_at: string; updated_at: string };
+        Insert: { id: string; email?: string | null; display_name: string; role?: string; active?: boolean; created_at?: string; updated_at?: string };
+        Update: { id?: string; email?: string | null; display_name?: string; role?: string; active?: boolean; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
+      team_members: {
+        Row: { id: string; owner_id: string; user_id: string; role: string; can_write: boolean; active: boolean; created_at: string };
+        Insert: { id?: string; owner_id: string; user_id: string; role?: string; can_write?: boolean; active?: boolean; created_at?: string };
+        Update: { id?: string; owner_id?: string; user_id?: string; role?: string; can_write?: boolean; active?: boolean; created_at?: string };
+        Relationships: [];
+      };
+      chat_threads: {
+        Row: { id: string; user_id: string; owner_id: string | null; title: string | null; scope: string; reference_kind: string | null; reference_id: string | null; visibility: string; created_at: string; updated_at: string };
+        Insert: { id?: string; user_id: string; owner_id?: string | null; title?: string | null; scope?: string; reference_kind?: string | null; reference_id?: string | null; visibility?: string; created_at?: string; updated_at?: string };
+        Update: { id?: string; user_id?: string; owner_id?: string | null; title?: string | null; scope?: string; reference_kind?: string | null; reference_id?: string | null; visibility?: string; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
+      chat_messages: {
+        Row: { id: string; thread_id: string; user_id: string; role: string; content: string; metadata: Json; created_at: string };
+        Insert: { id?: string; thread_id: string; user_id: string; role: string; content: string; metadata?: Json; created_at?: string };
+        Update: { id?: string; thread_id?: string; user_id?: string; role?: string; content?: string; metadata?: Json; created_at?: string };
+        Relationships: [];
+      };
       streams: {
         Row: { id: string; owner_id: string; area_id: string; name: string; color: string | null; created_at: string };
         Insert: { id?: string; owner_id: string; area_id: string; name: string; color?: string | null; created_at?: string };
@@ -166,6 +190,10 @@ export type ProposalRow = Database["public"]["Tables"]["brain_proposals"]["Row"]
 export type CoachNotificationRow = Database["public"]["Tables"]["coach_notifications"]["Row"];
 export type CoachNotificationInsert = Database["public"]["Tables"]["coach_notifications"]["Insert"];
 export type AreaRow = Database["public"]["Tables"]["areas"]["Row"];
+export type ProfileRow = Database["public"]["Tables"]["profiles"]["Row"];
+export type TeamMemberRow = Database["public"]["Tables"]["team_members"]["Row"];
+export type ChatThreadRow = Database["public"]["Tables"]["chat_threads"]["Row"];
+export type ChatMessageRow = Database["public"]["Tables"]["chat_messages"]["Row"];
 export type MilestoneRow = Database["public"]["Tables"]["milestones"]["Row"];
 export type ExerciseRow = Database["public"]["Tables"]["exercises"]["Row"];
 export type WorkoutSessionRow = Database["public"]["Tables"]["workout_sessions"]["Row"];

@@ -1,12 +1,15 @@
 import { Link } from "react-router-dom";
 
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { MOBILE_MORE_ITEMS } from "@/app/shell/nav";
+import { mobileMoreItemsForSession } from "@/app/shell/nav";
 import { useBrainProposals } from "@/hooks/useBrainProposals";
+import { useOrbitSession } from "@/hooks/useOrbitSession";
 
 export function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { data: pending } = useBrainProposals({ status: "pending" });
+  const orbit = useOrbitSession();
   const pendingCount = pending?.length ?? 0;
+  const items = mobileMoreItemsForSession(orbit.data?.isWorkspaceOwner === true);
 
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
@@ -15,7 +18,7 @@ export function MoreSheet({ open, onClose }: { open: boolean; onClose: () => voi
           <h2 className="text-base font-semibold text-foreground">More</h2>
         </div>
         <div className="grid grid-cols-2 gap-2 px-5 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-          {MOBILE_MORE_ITEMS.map(({ id, label, path, icon: Icon }) => (
+          {items.map(({ id, label, path, icon: Icon }) => (
             <Link
               key={id}
               to={path}

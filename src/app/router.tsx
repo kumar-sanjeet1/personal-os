@@ -4,6 +4,7 @@ import { createBrowserRouter, Navigate } from "react-router-dom";
 import { AppShell } from "@/app/shell/AppShell";
 import { HomePage } from "@/features/home/HomePage";
 import { TaskListSkeleton } from "@/components/shared/TaskCardSkeleton";
+import { useOrbitSession } from "@/hooks/useOrbitSession";
 
 // Home loads eagerly (first paint); the rest are code-split per route.
 const StreamDetail = lazy(() =>
@@ -33,6 +34,13 @@ function lazyPage(node: ReactNode): ReactNode {
   return <Suspense fallback={<TaskListSkeleton count={5} />}>{node}</Suspense>;
 }
 
+function OwnerOnlyRoute({ children }: { children: ReactNode }) {
+  const orbit = useOrbitSession();
+  if (orbit.isLoading) return <TaskListSkeleton count={3} />;
+  if (!orbit.data?.isWorkspaceOwner) return <Navigate to="/work" replace />;
+  return <>{children}</>;
+}
+
 export const router = createBrowserRouter([
   {
     path: "/",
@@ -42,14 +50,14 @@ export const router = createBrowserRouter([
       { path: "work", element: lazyPage(<WorkPage />) },
       { path: "work/:streamId", element: lazyPage(<StreamDetail area="work" />) },
       { path: "work/:streamId/:projectId", element: lazyPage(<ProjectDetail area="work" />) },
-      { path: "personal", element: lazyPage(<PersonalPage />) },
-      { path: "personal/:streamId", element: lazyPage(<StreamDetail area="personal" />) },
-      { path: "personal/:streamId/:projectId", element: lazyPage(<ProjectDetail area="personal" />) },
+      { path: "personal", element: lazyPage(<OwnerOnlyRoute><PersonalPage /></OwnerOnlyRoute>) },
+      { path: "personal/:streamId", element: lazyPage(<OwnerOnlyRoute><StreamDetail area="personal" /></OwnerOnlyRoute>) },
+      { path: "personal/:streamId/:projectId", element: lazyPage(<OwnerOnlyRoute><ProjectDetail area="personal" /></OwnerOnlyRoute>) },
       { path: "goals", element: lazyPage(<GoalsPage />) },
       { path: "goals/:goalId", element: lazyPage(<GoalDetail />) },
       { path: "backlog", element: lazyPage(<BacklogPage />) },
       { path: "people", element: lazyPage(<PeoplePage />) },
-      { path: "reviews", element: lazyPage(<ReviewsPage />) },
+      { path: "reviews", element: lazyPage(<OwnerOnlyRoute><ReviewsPage /></OwnerOnlyRoute>) },
       { path: "brain", element: lazyPage(<BrainPage />) },
       { path: "*", element: <Navigate to="/" replace /> },
     ],

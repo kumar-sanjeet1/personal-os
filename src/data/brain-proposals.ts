@@ -116,13 +116,13 @@ function parseLegacyPriority(text: string): TaskPatchChange["patch"]["priority"]
   return value === "high" ? "High" : value === "low" ? "Low" : "Medium";
 }
 
-async function findLegacyTask(ownerId: string, text: string): Promise<TaskLookup | null> {
+async function findLegacyTask(workspaceOwnerId: string, text: string): Promise<TaskLookup | null> {
   const uuid = text.match(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i)?.[0];
   if (uuid) {
     const { data, error } = await supabase
       .from("tasks")
       .select("id,title,status,due_at")
-      .eq("owner_id", ownerId)
+      .eq("owner_id", workspaceOwnerId)
       .eq("id", uuid)
       .maybeSingle();
     if (error) throw new Error(`Failed to resolve proposal task: ${error.message}`);
@@ -134,17 +134,17 @@ async function findLegacyTask(ownerId: string, text: string): Promise<TaskLookup
   const { data, error } = await supabase
     .from("tasks")
     .select("id,title,status,due_at")
-    .eq("owner_id", ownerId)
+    .eq("owner_id", workspaceOwnerId)
     .limit(300);
   if (error) throw new Error(`Failed to resolve proposal task: ${error.message}`);
   return data.find((task) => task.id.toLowerCase().startsWith(shortId)) ?? null;
 }
 
-async function legacyTextChange(ownerId: string, proposal: Proposal): Promise<TaskPatchChange | null> {
+async function legacyTextChange(workspaceOwnerId: string, proposal: Proposal): Promise<TaskPatchChange | null> {
   const text = [proposal.title, proposal.reason, ...proposal.changes.filter((change) => typeof change === "string")]
     .join("\n")
     .trim();
-  const task = await findLegacyTask(ownerId, text);
+  const task = await findLegacyTask(workspaceOwnerId, text);
   if (!task) return null;
 
   const dueAt = parseLegacyDueAt(text);
@@ -164,14 +164,14 @@ async function legacyTextChange(ownerId: string, proposal: Proposal): Promise<Ta
   };
 }
 
-async function applyTaskPatch(ownerId: string, proposalId: string, change: TaskPatchChange) {
+async function applyTaskPatch(workspaceOwnerId: string, proposalId: string, change: TaskPatchChange) {
   const patch = taskPatchForDb(change);
   if (Object.keys(patch).filter((key) => key !== "updated_at").length === 0) return;
   const { data: before, error: beforeError } = await supabase
     .from("tasks")
     .select("*")
     .eq("id", change.taskId)
-    .eq("owner_id", ownerId)
+    .eq("owner_id", workspaceOwnerId)
     .maybeSingle();
   if (beforeError) throw new Error(`Failed to load task for proposal: ${beforeError.message}`);
   if (!before) throw new Error(`Task not found for proposal change: ${change.taskId}`);
@@ -180,13 +180,13 @@ async function applyTaskPatch(ownerId: string, proposalId: string, change: TaskP
     .from("tasks")
     .update(patch)
     .eq("id", change.taskId)
-    .eq("owner_id", ownerId)
+    .eq("owner_id", workspaceOwnerId)
     .select("*")
     .single();
   if (updateError) throw new Error(`Failed to apply proposal change: ${updateError.message}`);
 
   const { error: eventError } = await supabase.from("task_events").insert({
-    owner_id: ownerId,
+    owner_id: workspaceOwnerId,
     task_id: change.taskId,
     event_type: "proposal_applied",
     note: `Applied Brain suggestion ${proposalId}: ${change.label}`,
@@ -200,7 +200,8 @@ async function applyTaskPatch(ownerId: string, proposalId: string, change: TaskP
 export async function decideProposal(
   id: string,
   decision: ProposalDecision,
-  ownerId: string,
+  proposalOwnerId: string,
+  workspaceOwnerId = proposalOwnerId,
 ): Promise<Proposal> {
   if (DEMO) return demoDecideProposal(id, decision);
 
@@ -208,7 +209,7 @@ export async function decideProposal(
     .from("brain_proposals")
     .select("*")
     .eq("id", id)
-    .eq("owner_id", ownerId)
+    .eq("owner_id", proposalOwnerId)
     .single();
   if (proposalError) throw new Error(`Failed to load proposal: ${proposalError.message}`);
 
@@ -218,12 +219,12 @@ export async function decideProposal(
     for (const change of mappedBefore.changes) {
       if (isTaskPatch(change)) {
         appliedStructuredChange = true;
-        await applyTaskPatch(ownerId, id, change);
+        await applyTaskPatch(workspaceOwnerId, id, change);
       }
     }
     if (!appliedStructuredChange) {
-      const legacyChange = await legacyTextChange(ownerId, mappedBefore);
-      if (legacyChange) await applyTaskPatch(ownerId, id, legacyChange);
+      const legacyChange = await legacyTextChange(workspaceOwnerId, mappedBefore);
+      if (legacyChange) await applyTaskPatch(workspaceOwnerId, id, legacyChange);
     }
   }
 
@@ -231,7 +232,7 @@ export async function decideProposal(
     .from("brain_proposals")
     .update({ status: decision, decided_at: new Date().toISOString() })
     .eq("id", id)
-    .eq("owner_id", ownerId)
+    .eq("owner_id", proposalOwnerId)
     .select("*")
     .single();
   if (error) throw new Error(`Failed to update proposal: ${error.message}`);
