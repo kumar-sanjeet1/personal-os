@@ -99,7 +99,7 @@ export function AssistantChat() {
     messages: initialMessages,
     transport,
     onError(err) {
-      toast.error(err.message || "Orbit Brain is offline.");
+      toast.error(err.message || "TripzOS Brain is offline.");
     },
   });
 
@@ -135,7 +135,7 @@ export function AssistantChat() {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-orbit-primary" aria-hidden />
-              <h2 className="text-base font-semibold text-foreground">Orbit Brain</h2>
+              <h2 className="text-base font-semibold text-foreground">TripzOS Brain</h2>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
               <Badge variant={taskContextLoaded ? "success" : "warning"} className="text-[10px]">
