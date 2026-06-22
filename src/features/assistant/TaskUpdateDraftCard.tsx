@@ -8,6 +8,7 @@ import {
   Flag,
   MessageSquarePlus,
   PencilLine,
+  UserRound,
   SkipForward,
   Timer,
   X,
@@ -57,6 +58,10 @@ export function TaskUpdateDraftCard({ draft }: { draft: TaskUpdateDraft }) {
     draft.priority && { icon: Flag, label: `Priority: ${draft.priority}` },
     draft.dueAt && { icon: Clock3, label: `${formatDue(draft.dueAt)} · ${formatTime(draft.dueAt)}` },
     draft.effortMinutes != null && { icon: Timer, label: `Effort: ${draft.effortMinutes}m` },
+    draft.assigneeId !== undefined && {
+      icon: UserRound,
+      label: draft.assigneeId ? `Owner: ${draft.assigneeName ?? "Selected person"}` : "Owner: Sanjeet",
+    },
     draft.title && { icon: PencilLine, label: `Title: ${draft.title}` },
     draft.description && { icon: MessageSquarePlus, label: "Description update" },
   ].filter(Boolean) as { icon: LucideIcon; label: string }[];
@@ -85,6 +90,7 @@ export function TaskUpdateDraftCard({ draft }: { draft: TaskUpdateDraft }) {
             priority: draft.priority,
             dueAt: draft.dueAt,
             effortMinutes: draft.effortMinutes,
+            assigneeId: draft.assigneeId,
           },
           note: note || draft.rationale || undefined,
         });

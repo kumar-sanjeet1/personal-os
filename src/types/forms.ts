@@ -28,6 +28,8 @@ export type CapturePayload = {
   streamId?: string | null;
   projectId?: string | null;
   goalId?: string | null;
+  /** Existing people.id to assign the task to, or null for owner/unassigned work. */
+  assigneeId?: string | null;
   priority?: TaskPriority;
   effortMinutes?: number | null;
   tags?: string[];

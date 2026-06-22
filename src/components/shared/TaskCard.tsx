@@ -57,6 +57,7 @@ export function TaskCard({ task }: { task: Task }) {
             <span className={cn(overdue && "font-semibold text-orbit-urgent")}>· {task.due}</span>
           )}
           {task.effort && <span>· {task.effort}</span>}
+          {task.owner && <span>· Owner: {task.owner}</span>}
         </div>
         {(task.goal || task.blocker) && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">

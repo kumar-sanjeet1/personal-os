@@ -12,17 +12,7 @@ import { isOverdue, isToday, isTomorrow, localIsoDate } from "@/lib/dateUtils";
 import type { Task } from "@/types/domain";
 import { useUiStore } from "@/store/uiStore";
 import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
-
-function norm(value: string | null | undefined): string {
-  return (value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-}
-
-function isLikelyMine(taskOwner: string | null | undefined, actorName: string): boolean {
-  const owner = norm(taskOwner);
-  const actor = norm(actorName);
-  if (!owner || !actor || owner === "you") return false;
-  return owner === actor || owner.includes(actor) || actor.includes(owner);
-}
+import { visibleTasksForActor } from "@/lib/team";
 
 /**
  * Assemble the context the Brain server needs to map names → real ids and reason
@@ -46,7 +36,11 @@ export function useBrainContext(): BrainContext {
     () => {
       const allTasks = tasks.data ?? [];
       const openTasks = allTasks.filter((task) => !["done", "skipped"].includes(task.status));
-      const actorTasks = openTasks.filter((task) => isLikelyMine(task.owner, actor.displayName));
+      const actorTasks = visibleTasksForActor(openTasks, {
+        displayName: actor.displayName,
+        role: actor.role,
+        isWorkspaceOwner: actor.ownerId === actor.currentUserId,
+      });
       const focusedTasks = focusedReference
         ? allTasks.filter((task) => {
             if (focusedReference.kind === "stream") return task.streamId === focusedReference.id;
@@ -82,6 +76,7 @@ export function useBrainContext(): BrainContext {
         time: task.time,
         effort: task.effort,
         owner: task.owner,
+        assigneeId: task.assigneeId ?? null,
         stream: task.stream,
         project: task.project,
         goal: task.goal ?? null,

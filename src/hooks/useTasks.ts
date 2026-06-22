@@ -25,14 +25,20 @@ export const taskKeys = {
 };
 
 export function useTasks(filters: TaskFilters = {}) {
-  return useQuery({ queryKey: taskKeys.list(filters), queryFn: () => fetchTasks(filters) });
+  const actor = useWorkspaceOwnerId();
+  return useQuery({
+    queryKey: [...taskKeys.list(filters), actor.ownerId, actor.currentUserId] as const,
+    queryFn: () => fetchTasks(filters),
+    enabled: !actor.isLoading && !!actor.ownerId,
+  });
 }
 
 export function useTask(id: string | null | undefined) {
+  const actor = useWorkspaceOwnerId();
   return useQuery({
-    queryKey: taskKeys.detail(id ?? ""),
+    queryKey: [...taskKeys.detail(id ?? ""), actor.ownerId, actor.currentUserId] as const,
     queryFn: () => fetchTaskById(id as string),
-    enabled: !!id,
+    enabled: !!id && !actor.isLoading && !!actor.ownerId,
   });
 }
 
@@ -64,7 +70,7 @@ function useTaskStatusMutation(
       qc.setQueriesData<Task[]>({ queryKey: ["tasks", "list"] }, (old) =>
         old?.map((t) => (t.id === id ? { ...t, status: optimisticStatus } : t)),
       );
-      qc.setQueryData<Task | null>(taskKeys.detail(id), (old) =>
+      qc.setQueriesData<Task | null>({ queryKey: taskKeys.detail(id) }, (old) =>
         old ? { ...old, status: optimisticStatus } : old,
       );
       return { previous };

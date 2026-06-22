@@ -7,10 +7,18 @@ import { TaskListSkeleton } from "@/components/shared/TaskCardSkeleton";
 import { SectionHeader } from "@/components/shared/SectionHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { commandQueue } from "@/lib/commandCenter";
+import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
+import { visibleTasksForActor } from "@/lib/team";
 
 export function CommandQueue() {
+  const actor = useWorkspaceOwnerId();
   const tasks = useTasks();
-  const items = commandQueue(tasks.data ?? [], 3);
+  const visibleTasks = visibleTasksForActor(tasks.data ?? [], {
+    displayName: actor.displayName,
+    role: actor.role,
+    isWorkspaceOwner: actor.ownerId === actor.currentUserId,
+  });
+  const items = commandQueue(visibleTasks, 3);
 
   return (
     <section>
@@ -32,7 +40,11 @@ export function CommandQueue() {
           ))}
         </div>
       ) : (
-        <EmptyState icon={Flame} title="No urgent queue" hint="Nothing is screaming for attention right now." />
+        <EmptyState
+          icon={Flame}
+          title="No urgent queue"
+          hint={actor.ownerId === actor.currentUserId ? "Nothing is screaming for attention right now." : "No assigned tasks need your attention right now."}
+        />
       )}
     </section>
   );

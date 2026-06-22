@@ -8,8 +8,13 @@ import { CommandQueue } from "@/features/home/CommandQueue";
 import { NeedsDecisionCard } from "@/features/home/NeedsDecisionCard";
 import { LocalReminderPrompt } from "@/features/home/LocalReminderPrompt";
 import { InstallAppPrompt } from "@/features/home/InstallAppPrompt";
+import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
+import { isOwnerLike } from "@/lib/team";
 
 export function HomePage() {
+  const actor = useWorkspaceOwnerId();
+  const showOwnerPanels = isOwnerLike(actor.role, actor.ownerId === actor.currentUserId);
+
   return (
     <div className="space-y-6 animate-fade-in">
       <DailyBrief />
@@ -17,10 +22,10 @@ export function HomePage() {
       <LocalReminderPrompt />
       <CoachPanel />
       <CommandQueue />
-      <NeedsDecisionCard />
+      {showOwnerPanels && <NeedsDecisionCard />}
       <QuickCaptureBar />
       <TodayTaskList />
-      <DelegatedList />
+      {showOwnerPanels && <DelegatedList />}
       <ProgressPulse />
     </div>
   );

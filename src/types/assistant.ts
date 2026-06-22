@@ -27,6 +27,8 @@ export type TaskDraft = {
   streamId?: string | null;
   projectId?: string | null;
   goalId?: string | null;
+  assigneeId?: string | null;
+  assigneeName?: string | null;
   priority?: TaskPriority;
   due?: "today" | "tomorrow" | "backlog";
   dueAt?: string | null;
@@ -84,6 +86,8 @@ export type TaskUpdateDraft = {
   dueAt?: string | null;
   priority?: TaskPriority | null;
   effortMinutes?: number | null;
+  assigneeId?: string | null;
+  assigneeName?: string | null;
   title?: string | null;
   description?: string | null;
   note?: string | null;
@@ -196,6 +200,7 @@ export type BrainContext = {
     time?: string;
     effort?: string;
     owner?: string;
+    assigneeId?: string | null;
     stream?: string;
     project?: string;
     goal?: string | null;

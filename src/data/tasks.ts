@@ -219,6 +219,7 @@ export function updateTaskFields(
     priority?: Task["priority"] | null;
     dueAt?: string | null;
     effortMinutes?: number | null;
+    assigneeId?: string | null;
   },
   note?: string,
 ): Promise<Task> {
@@ -228,6 +229,7 @@ export function updateTaskFields(
   if (changes.priority !== undefined && changes.priority !== null) patch.priority = uiPriorityToDb(changes.priority);
   if (changes.dueAt !== undefined) patch.due_at = changes.dueAt;
   if (changes.effortMinutes !== undefined) patch.effort_minutes = changes.effortMinutes;
+  if (changes.assigneeId !== undefined) patch.assignee_id = changes.assigneeId;
   return mutateTask(id, patch, { eventType: "updated", note, after: patch as Record<string, unknown>, source: "pwa_chat" });
 }
 
@@ -253,6 +255,7 @@ export async function createTask(ownerId: string, payload: CapturePayload): Prom
       stream_id: streamId,
       project_id: payload.projectId ?? null,
       goal_id: payload.goalId ?? null,
+      assignee_id: payload.assigneeId ?? null,
       status: "todo",
       priority: uiPriorityToDb(payload.priority ?? "Medium"),
       due_at: payload.dueAt ?? dueAtFor(payload.due),

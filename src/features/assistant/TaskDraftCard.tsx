@@ -53,6 +53,7 @@ export function TaskDraftCard({ draft }: { draft: TaskDraft }) {
       streamId: draft.streamId ?? null,
       projectId: draft.projectId ?? null,
       goalId: draft.goalId ?? null,
+      assigneeId: draft.assigneeId ?? null,
       priority: draft.priority ?? "Medium",
       effortMinutes: draft.effortMinutes ?? null,
       tags: draft.tags ?? [],
@@ -132,6 +133,9 @@ export function TaskDraftCard({ draft }: { draft: TaskDraft }) {
           draft.due && <Badge variant="neutral">{draft.due}</Badge>
         )}
         {formatEffort(draft.effortMinutes) && <Badge variant="neutral">{formatEffort(draft.effortMinutes)}</Badge>}
+        {(draft.assigneeName || draft.assigneeId) && (
+          <Badge variant="neutral">Owner: {draft.assigneeName ?? "Selected person"}</Badge>
+        )}
         {draft.projectId && <Badge variant="neutral">Project linked</Badge>}
         {draft.goalId && <Badge variant="neutral">Goal linked</Badge>}
       </div>

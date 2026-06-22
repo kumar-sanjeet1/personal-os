@@ -122,7 +122,7 @@ export function dbTaskToUi(row: TaskRowJoined): Task {
     stream: row.stream?.name ?? "",
     project: row.project?.name ?? "",
     priority: dbPriorityToUi(row.priority),
-    owner: row.assignee?.name ?? "You",
+    owner: row.assignee?.name ?? "Sanjeet",
     due: formatDue(row.due_at),
     time: formatTime(row.due_at),
     effort: formatEffort(row.effort_minutes),

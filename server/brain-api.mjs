@@ -1272,6 +1272,8 @@ const TASK_DRAFT_SCHEMA = {
     streamId: { ...nullableString, description: "Stream id from CONTEXT.streams, else null" },
     projectId: { ...nullableString, description: "Project id from CONTEXT.projects, else null" },
     goalId: { ...nullableString, description: "Goal id from CONTEXT.goals, else null" },
+    assigneeId: { ...nullableString, description: "Person id from CONTEXT.people when assigning to a teammate, else null" },
+    assigneeName: { ...nullableString, description: "Matched teammate name from CONTEXT.people, else null" },
     priority: { type: "string", enum: ["High", "Medium", "Low"] },
     due: { type: "string", enum: ["today", "tomorrow", "backlog"] },
     dueAt: { ...nullableString, description: "ISO timestamp when a specific time is stated, else null" },
@@ -1402,6 +1404,8 @@ const TASK_UPDATE_DRAFT_SCHEMA = {
     dueAt: nullableString,
     priority: { anyOf: [{ type: "string", enum: ["High", "Medium", "Low"] }, { type: "null" }] },
     effortMinutes: nullableNumber,
+    assigneeId: { ...nullableString, description: "Person id from CONTEXT.people for owner changes. Null assigns back to Sanjeet/unassigned owner work." },
+    assigneeName: { ...nullableString, description: "Matched teammate name from CONTEXT.people, else null" },
     title: nullableString,
     description: nullableString,
     note: nullableString,
@@ -1465,9 +1469,10 @@ Answering questions:
 
 Proposing drafts (call a tool only when the user clearly wants to add/log/move something — one draft per distinct item):
 - create_task_draft — a NEW task. First check HINTS.possibleDuplicate and CONTEXT.recentTasks: if an active or completed task already covers it, do NOT create a draft; name the existing task (title, status, id) and suggest a note, reopen, or reschedule instead. Otherwise write a clear imperative title and a 1–3 sentence description (intent + definition of done). Set area "Work" for company stream/project work, else "Personal". Map streamId/projectId/goalId ONLY to ids present in CONTEXT, else null — never invent ids. Personal streams are valid: for gym/fitness/health/training tasks use the personal Health & Fitness stream id when present in CONTEXT.streams; for learning use Learning; for habits use Mindset & Habits. Infer priority, a due bucket (today/tomorrow/backlog) and effortMinutes when implied; set dueAt (ISO) only when a clock time is stated.
+- Assignment — when the user says assign/owner/person names like Arya, Kajal, or Sanjeet, map assigneeId ONLY from CONTEXT.people. Set assigneeName to the matched person name. If the actor is a team member creating their own work and no other assignee is named, assign it to the actor when their name exists in CONTEXT.people. Leave assigneeId null for Sanjeet-owned/unassigned company work.
 - TripzOS issue reports — if the user says the app/Brain/goal submission/task update/install flow is broken, buggy, stuck, or confusing, create a Work task draft for the engineering/main OpenClaw agent to investigate. Prefer the Tech stream if present; use a TripzOS/Orbit project only if one exists in CONTEXT.projects, otherwise leave projectId null. Tag it with "tripzos-issue" and "agent-candidate". Include reproduction steps, expected behavior, actual behavior, affected screen, and the user's exact symptom when available. Use priority High for blocking create/update/login/Brain failures, otherwise Medium. Do not claim an agent has started; say you drafted an issue task for confirmation.
 - create_goal_draft — a NEW measurable outcome/goal. Use this when the owner says "goal", "target", "objective", "plan to", "I want to achieve", or asks to create a plan/roadmap. First check HINTS.possibleGoalDuplicate and CONTEXT.goals: if a similar goal already exists, do NOT create a duplicate; refer to the existing goal and suggest updating its plan or adding tasks. Map area, streamId, and projectId only from CONTEXT. For personal fitness goals use the Health & Fitness stream id when present. Use metric/currentValue/targetValue/targetDate when implied. Include planMd as concise markdown bullets/checkpoints when the owner asks for a plan or the goal needs one.
-- update_task_draft — change an EXISTING task. Use add_note, complete, block, skip, reschedule, or update_fields. taskId MUST be an exact id from CONTEXT; never invent or shorten ids. HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present. For priority/time/due/effort/title/details changes, use action="update_fields" and include only the concrete fields to change: priority, dueAt, effortMinutes, title, description.
+- update_task_draft — change an EXISTING task. Use add_note, complete, block, skip, reschedule, or update_fields. taskId MUST be an exact id from CONTEXT; never invent or shorten ids. HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present. For priority/time/due/effort/title/details/assignee changes, use action="update_fields" and include only the concrete fields to change: priority, dueAt, effortMinutes, title, description, assigneeId, assigneeName. Use assigneeId only from CONTEXT.people; use null only when assigning back to Sanjeet/unassigned owner work.
 - update_goal_draft — change an EXISTING goal's measurable fields (title, metric, currentValue, targetValue, targetDate, tags). goalId MUST be an id from CONTEXT.goals; if CONTEXT.focusedReference.kind is "goal", use that goal by default.
 - update_goal_plan_draft — replace an EXISTING goal's markdown plan after confirmation. Use when the owner asks to update, improve, rewrite, add phases/checkpoints, or make a plan for an existing goal. goalId MUST be from CONTEXT.goals or focusedReference.
 - delete_goal_draft — delete an EXISTING duplicate/junk goal after confirmation. Use only when the owner explicitly asks to delete/remove a goal. goalId MUST be from CONTEXT.goals or focusedReference. If tasks may be linked, mention they will be preserved but unlinked.
@@ -1762,8 +1767,12 @@ async function handleAiChat(body) {
     messages,
     tool: ORBIT_RESPOND_TOOL,
   });
-  const fallbackTask = fallbackTaskDraft(latestMessage, body.context);
-  const taskDrafts = normalizeScopedDrafts(input.task_drafts ?? [], body.context, { allowGoalId: true });
+  const fallbackTaskRaw = fallbackTaskDraft(latestMessage, body.context);
+  const fallbackTask = fallbackTaskRaw
+    ? normalizeTaskAssignment(fallbackTaskRaw, body.context, { defaultToActor: true })
+    : null;
+  const taskDrafts = normalizeScopedDrafts(input.task_drafts ?? [], body.context, { allowGoalId: true })
+    .map((draft) => normalizeTaskAssignment(draft, body.context, { defaultToActor: true }));
   const taskUpdateDrafts = normalizeTaskUpdateDrafts(input.task_update_drafts ?? [], body.context, hints);
   const workoutDrafts = input.workout_drafts ?? [];
   const rawGoalDrafts = input.goal_drafts ?? [];
@@ -1880,6 +1889,57 @@ function normalizeScopedDrafts(drafts, context, options = {}) {
   });
 }
 
+function normalizePersonName(value) {
+  return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function peopleFromContext(context) {
+  return Array.isArray(context?.people) ? context.people.filter((person) => person?.id && person?.name) : [];
+}
+
+function findPersonByName(name, context) {
+  const wanted = normalizePersonName(name);
+  if (!wanted) return null;
+  return peopleFromContext(context).find((person) => {
+    const candidate = normalizePersonName(person.name);
+    return candidate === wanted || candidate.includes(wanted) || wanted.includes(candidate);
+  }) ?? null;
+}
+
+function normalizeTaskAssignment(draft, context, options = {}) {
+  if (!draft || typeof draft !== "object") return draft;
+  const people = peopleFromContext(context);
+  const byId = new Map(people.map((person) => [person.id, person]));
+  const hasAssigneeId = Object.prototype.hasOwnProperty.call(draft, "assigneeId");
+  const hasAssigneeName = Object.prototype.hasOwnProperty.call(draft, "assigneeName");
+
+  if (!options.defaultToActor && !hasAssigneeId && !hasAssigneeName) return draft;
+
+  if (hasAssigneeId && draft.assigneeId === null) {
+    return { ...draft, assigneeId: null, assigneeName: draft.assigneeName ?? "Sanjeet" };
+  }
+
+  if (draft.assigneeId && byId.has(draft.assigneeId)) {
+    const person = byId.get(draft.assigneeId);
+    return { ...draft, assigneeName: draft.assigneeName || person.name };
+  }
+
+  const named = hasAssigneeName ? findPersonByName(draft.assigneeName, context) : null;
+  if (named) return { ...draft, assigneeId: named.id, assigneeName: named.name };
+
+  if (options.defaultToActor && !hasAssigneeId && !hasAssigneeName && !context?.actor?.isWorkspaceOwner) {
+    const actorPerson = findPersonByName(context?.actor?.displayName, context);
+    if (actorPerson) return { ...draft, assigneeId: actorPerson.id, assigneeName: actorPerson.name };
+  }
+
+  if (!options.defaultToActor) {
+    const { assigneeId, assigneeName, ...rest } = draft;
+    return rest;
+  }
+
+  return { ...draft, assigneeId: null, assigneeName: null };
+}
+
 function normalizeTaskUpdateDrafts(drafts, context, hints) {
   const tasks = [
     ...(Array.isArray(context?.openTasks) ? context.openTasks : []),
@@ -1893,22 +1953,22 @@ function normalizeTaskUpdateDrafts(drafts, context, hints) {
   return (Array.isArray(drafts) ? drafts : [])
     .map((draft) => {
       if (!draft || typeof draft !== "object") return null;
-      if (byId.has(draft.taskId)) return draft;
+      if (byId.has(draft.taskId)) return normalizeTaskAssignment(draft, context);
       if (referencedId && byId.has(referencedId)) {
         const referenced = byId.get(referencedId);
-        return {
+        return normalizeTaskAssignment({
           ...draft,
           taskId: referencedId,
           taskTitle: draft.taskTitle || referenced?.title || "Selected task",
-        };
+        }, context);
       }
       const titleMatch = findReferencedTask(draft.taskTitle || "", context);
       if (titleMatch?.id && byId.has(titleMatch.id)) {
-        return {
+        return normalizeTaskAssignment({
           ...draft,
           taskId: titleMatch.id,
           taskTitle: draft.taskTitle || titleMatch.title || "Selected task",
-        };
+        }, context);
       }
       return null;
     })
@@ -1951,6 +2011,8 @@ function fallbackTaskDraft(message, context) {
     streamId,
     projectId: null,
     goalId: null,
+    assigneeId: null,
+    assigneeName: null,
     priority,
     due,
     dueAt: null,
