@@ -75,6 +75,8 @@ export type RescheduleDraft = {
     priority?: TaskPriority;
     dueAt?: string | null;
     effortMinutes?: number | null;
+    assigneeId?: string | null;
+    assigneeName?: string | null;
     tags?: string[];
   } | null;
 };

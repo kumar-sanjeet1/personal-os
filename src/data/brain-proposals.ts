@@ -62,6 +62,8 @@ function taskPatchForDb(change: TaskPatchChange) {
   if (change.patch.due_at !== undefined) patch.due_at = change.patch.due_at;
   if (change.patch.effortMinutes !== undefined) patch.effort_minutes = change.patch.effortMinutes;
   if (change.patch.effort_minutes !== undefined) patch.effort_minutes = change.patch.effort_minutes;
+  if (change.patch.assigneeId !== undefined) patch.assignee_id = change.patch.assigneeId;
+  if (change.patch.assignee_id !== undefined) patch.assignee_id = change.patch.assignee_id;
   if (Array.isArray(change.patch.tags)) patch.tags = change.patch.tags;
   Object.keys(patch).forEach((key) => {
     if (patch[key as keyof TaskUpdate] === undefined) delete patch[key as keyof TaskUpdate];

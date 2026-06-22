@@ -87,6 +87,8 @@ export function fetchReschedule(
     dueAt?: string | null;
     project?: string;
     stream?: string;
+    owner?: string;
+    assigneeId?: string | null;
   },
   reason: string,
   context: BrainContext,

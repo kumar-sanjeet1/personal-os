@@ -134,6 +134,28 @@ function isPriority(value: unknown): value is Task["priority"] {
   return value === "High" || value === "Medium" || value === "Low";
 }
 
+function normalizePersonName(value: string | null | undefined): string {
+  return (value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function requestedAssigneeFromNote(
+  note: string | undefined,
+  context: ReturnType<typeof useBrainContext>,
+): { id: string | null; name: string } | null {
+  const normalizedNote = normalizePersonName(note);
+  if (!normalizedNote || !/\b(assign|assignee|owner|to)\b/.test(normalizedNote)) return null;
+  if (/\b(sanjeet|unassign|unassigned)\b/.test(normalizedNote)) return { id: null, name: "Sanjeet" };
+
+  const people = context.people ?? [];
+  for (const person of people) {
+    const name = normalizePersonName(person.name);
+    if (name && (normalizedNote.includes(name) || name.includes(normalizedNote))) {
+      return { id: person.id, name: person.name };
+    }
+  }
+  return null;
+}
+
 export function TaskDetailSheet() {
   const submitLock = useRef(false);
   const [localSubmitting, setLocalSubmitting] = useState(false);
@@ -202,10 +224,22 @@ export function TaskDetailSheet() {
           // tomorrow patch so this path still creates an actionable approval card.
           const fallbackDueAt = fallbackSuggestionDueAt(task);
           const scheduleIntent = hasScheduleIntent(note);
+          const requestedAssignee = requestedAssigneeFromNote(note, context);
           let proposal = {
             title: `Suggestion: ${task.title}`,
             reason: note ?? "Requested from the task sheet.",
-            changes: scheduleIntent
+            changes: requestedAssignee
+              ? ([
+                  {
+                    type: "task_patch",
+                    taskId: task.id,
+                    label: `Change owner to ${requestedAssignee.name}`,
+                    patch: {
+                      assigneeId: requestedAssignee.id,
+                    },
+                  },
+                ] satisfies ProposalChange[])
+              : scheduleIntent
               ? buildSuggestionChanges(
                   task,
                   fallbackDueAt,
@@ -238,6 +272,8 @@ export function TaskDetailSheet() {
                   dueAt: task.dueAt,
                   project: task.project,
                   stream: task.stream,
+                  owner: task.owner,
+                  assigneeId: task.assigneeId ?? null,
                 },
                 note ?? "",
                 context,
@@ -253,20 +289,25 @@ export function TaskDetailSheet() {
                 if (isPriority(patch?.priority)) structuredPatch.priority = patch.priority;
                 if (patchDueAt !== undefined) structuredPatch.dueAt = patchDueAt;
                 if (typeof patch?.effortMinutes === "number") structuredPatch.effortMinutes = patch.effortMinutes;
+                if (patch && Object.prototype.hasOwnProperty.call(patch, "assigneeId")) {
+                  structuredPatch.assigneeId = patch.assigneeId ?? null;
+                }
                 if (Array.isArray(patch?.tags)) structuredPatch.tags = patch.tags;
-                const structuredChange: ProposalChange = {
-                  type: "task_patch",
-                  taskId: task.id,
-                  label:
-                    r.changes?.[0] ??
-                    (patchDueAt ? `Update task to ${formatSuggestionDueAt(patchDueAt)}` : "Apply Brain task refinement"),
-                  patch: structuredPatch,
-                };
-                proposal = {
-                  title: r.title || `Suggestion: ${task.title}`,
-                  reason: r.reason || note || "Brain suggested a task update.",
-                  changes: [structuredChange, ...(r.changes ?? []).slice(1)],
-                };
+                if (Object.keys(structuredPatch).length > 0) {
+                  const structuredChange: ProposalChange = {
+                    type: "task_patch",
+                    taskId: task.id,
+                    label:
+                      r.changes?.[0] ??
+                      (patchDueAt ? `Update task to ${formatSuggestionDueAt(patchDueAt)}` : "Apply Brain task refinement"),
+                    patch: structuredPatch,
+                  };
+                  proposal = {
+                    title: r.title || `Suggestion: ${task.title}`,
+                    reason: r.reason || note || "Brain suggested a task update.",
+                    changes: [structuredChange, ...(r.changes ?? []).slice(1)],
+                  };
+                }
               }
             } catch {
               // Brain offline — keep the generic proposal.

@@ -631,6 +631,9 @@ function supabaseRepo() {
           if (rawPatch.effortMinutes !== undefined || rawPatch.effort_minutes !== undefined) {
             patch.effort_minutes = rawPatch.effortMinutes ?? rawPatch.effort_minutes;
           }
+          if (rawPatch.assigneeId !== undefined || rawPatch.assignee_id !== undefined) {
+            patch.assignee_id = rawPatch.assigneeId ?? rawPatch.assignee_id;
+          }
           if (rawPatch.stream_id !== undefined) patch.stream_id = rawPatch.stream_id;
           if (rawPatch.project_id !== undefined) patch.project_id = rawPatch.project_id;
           if (rawPatch.goal_id !== undefined) patch.goal_id = rawPatch.goal_id;
@@ -1388,6 +1391,8 @@ const RESCHEDULE_DRAFT_SCHEMA = {
         priority: { anyOf: [{ type: "string", enum: ["High", "Medium", "Low"] }, { type: "null" }] },
         dueAt: { ...nullableString, description: "ISO datetime for the proposed due time, else null." },
         effortMinutes: { ...nullableNumber, description: "Estimated effort in minutes, else null." },
+        assigneeId: { ...nullableString, description: "Person id from CONTEXT.people for owner changes, or null for Sanjeet/unassigned owner work." },
+        assigneeName: { ...nullableString, description: "Matched teammate name from CONTEXT.people, else null." },
         tags: { type: "array", items: { type: "string" } },
       },
     },
@@ -1485,9 +1490,9 @@ const BRIEF_SYSTEM = `You are TripzOS Brain. Write a brief, energizing daily bri
 
 const REVIEW_SYSTEM = `You are TripzOS Brain. Produce a weekly review from the CONTEXT: what progressed, what stalled, and notable patterns including training consistency and progression. Then give concrete, actionable recommendations for next week. Always call the orbit_review tool.`;
 
-const RESCHEDULE_SYSTEM = `You are TripzOS Brain. The owner wants an improvement suggestion for one existing task. Use the task, their note, and the CONTEXT. This may be a postpone/reschedule request, a request to improve title/details, a priority correction, an effort estimate correction, or extra task context.
+const RESCHEDULE_SYSTEM = `You are TripzOS Brain. The owner wants an improvement suggestion for one existing task. Use the task, their note, and the CONTEXT. This may be a postpone/reschedule request, a request to improve title/details, a priority correction, an effort estimate correction, an owner/assignee change, or extra task context.
 
-Return a reviewable suggestion. If the task should be changed, include taskPatch with taskId from the request and only the fields that should change. Do not include dueAt for pure title/details/priority/effort/context edits. For effort changes, include taskPatch.effortMinutes as minutes. For postpone/reschedule, include taskPatch.dueAt as an ISO datetime and also mirror it in dueAt. If a skipped task is being moved back into the plan, include taskPatch.status="todo"; keep blocked tasks blocked unless the owner says the blocker is cleared. For fitness tasks, use recent workouts for recovery awareness: avoid consecutive hard sessions for the same muscle group when possible. "title" should be like "Suggestion: <task>" or "Reschedule: <task>". "reason" explains the recommendation in one or two sentences. "changes" lists 1–3 concrete human-readable steps. Always call the orbit_reschedule tool.`;
+Return a reviewable suggestion. If the task should be changed, include taskPatch with taskId from the request and only the fields that should change. Do not include dueAt for pure title/details/priority/effort/context/assignee edits. For effort changes, include taskPatch.effortMinutes as minutes. For owner/assignee changes, map assigneeId ONLY from CONTEXT.people and include assigneeName; use assigneeId=null only when assigning back to Sanjeet/unassigned owner work. For postpone/reschedule, include taskPatch.dueAt as an ISO datetime and also mirror it in dueAt. If a skipped task is being moved back into the plan, include taskPatch.status="todo"; keep blocked tasks blocked unless the owner says the blocker is cleared. For fitness tasks, use recent workouts for recovery awareness: avoid consecutive hard sessions for the same muscle group when possible. "title" should be like "Suggestion: <task>" or "Reschedule: <task>". "reason" explains the recommendation in one or two sentences. "changes" lists 1–3 concrete human-readable steps. Always call the orbit_reschedule tool.`;
 
 function systemWithContext(staticText, context) {
   return [
@@ -2360,11 +2365,11 @@ async function handleReschedule(body) {
     changes: input.changes ?? [],
     dueAt: input.dueAt ?? input.taskPatch?.dueAt ?? null,
     taskPatch: input.taskPatch
-      ? {
+      ? normalizeTaskAssignment({
           ...input.taskPatch,
           taskId: input.taskPatch.taskId || body.task?.id || null,
           dueAt: input.taskPatch.dueAt ?? input.dueAt ?? null,
-        }
+        }, body.context)
       : input.dueAt
         ? { taskId: body.task?.id || null, dueAt: input.dueAt }
         : null,

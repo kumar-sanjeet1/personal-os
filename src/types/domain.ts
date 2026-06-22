@@ -94,6 +94,8 @@ export type ProposalChange =
         due_at?: string | null;
         effortMinutes?: number | null;
         effort_minutes?: number | null;
+        assigneeId?: string | null;
+        assignee_id?: string | null;
         tags?: string[];
       };
     };
