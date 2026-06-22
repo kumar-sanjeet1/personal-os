@@ -2,13 +2,12 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import type { Session, User } from "@supabase/supabase-js";
 
 import { supabase } from "@/lib/supabase";
-import { autoLoginFromEnv } from "@/lib/auth";
 import { DEMO, DEMO_SESSION } from "@/data/demo";
 
 type AuthState = {
   session: Session | null;
   user: User | null;
-  /** True until the initial session (and optional env auto-login) resolves. */
+  /** True until the initial session resolves. */
   loading: boolean;
 };
 
@@ -28,8 +27,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
 
     void (async () => {
-      // Try frictionless env auto-login before resolving the initial session.
-      await autoLoginFromEnv();
       const { data } = await supabase.auth.getSession();
       if (!active) return;
       setSession(data.session);

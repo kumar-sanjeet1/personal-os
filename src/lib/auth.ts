@@ -12,11 +12,11 @@ export async function signOut(): Promise<void> {
 }
 
 /**
- * Optional frictionless entry for the private OpenClaw agent machine.
+ * Deprecated frictionless entry for old private-only builds.
  * If VITE_OWNER_EMAIL/PASSWORD are set and there is no active session, sign in on boot.
  * Returns true if a sign-in was attempted. No-op (returns false) when env is blank.
  *
- * SECURITY: only enable on a trusted single-user machine — credentials live in the bundle.
+ * SECURITY: do not call this in shared TripzOS deployments — credentials live in the bundle.
  */
 export async function autoLoginFromEnv(): Promise<boolean> {
   const email = import.meta.env.VITE_OWNER_EMAIL;

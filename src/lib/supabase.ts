@@ -18,6 +18,7 @@ export const supabase = createClient<Database>(
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
+      storageKey: "tripzos.auth.v2",
     },
   },
 );
