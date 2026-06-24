@@ -70,7 +70,7 @@ for (const agent of AGENTS) {
     },
     { onConflict: "owner_id,agent_key" },
   );
-  if (full.error && !/column .* does not exist|people\.(kind|agent_key|status|capabilities|last_seen_at)/i.test(full.error.message)) {
+  if (full.error && !/column .* does not exist|people\.(kind|agent_key|status|capabilities|last_seen_at)|could not find .* column|schema cache/i.test(full.error.message)) {
     throw new Error(`Failed to seed ${agent.agent_key}: ${full.error.message}`);
   }
 

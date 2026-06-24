@@ -207,7 +207,7 @@ function normalizePersonRow(row) {
 }
 
 function isMissingPeopleAgentColumns(error) {
-  return /people\.(kind|agent_key|status|capabilities|last_seen_at)|column .* does not exist/i.test(error?.message || "");
+  return /people\.(kind|agent_key|status|capabilities|last_seen_at)|column .* does not exist|could not find .* column|schema cache/i.test(error?.message || "");
 }
 
 /** Async repo backed by the in-memory prototype store. */
