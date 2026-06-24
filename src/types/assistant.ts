@@ -181,7 +181,14 @@ export type BrainContext = {
     targetValue?: number | null;
     targetDate?: string | null;
   }[];
-  people: { id: string; name: string }[];
+  people: {
+    id: string;
+    name: string;
+    kind?: "human" | "agent";
+    agentKey?: string | null;
+    status?: string | null;
+    capabilities?: string[];
+  }[];
   exercises: { name: string; muscleGroup: string | null }[];
   recentWorkouts: { exercise: string; muscleGroup: string | null; lastDate: string | null }[];
   recentTasks: {

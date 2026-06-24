@@ -64,6 +64,21 @@ const store = {
       created_at: now(),
     },
   ],
+  people: [
+    {
+      id: "agent-openclaw-main",
+      owner_id: "owner",
+      name: "OpenClaw Main Agent",
+      role: "General AI operator",
+      kind: "agent",
+      agent_key: "openclaw-main",
+      status: "idle",
+      capabilities: ["code", "triage", "planning"],
+      notes: "Memory-mode default agent.",
+      last_seen_at: null,
+      created_at: now(),
+    },
+  ],
   proposals: [],
 };
 
@@ -130,7 +145,7 @@ async function getOwnerId() {
   return cachedOwnerId;
 }
 
-const SB_TASK_SELECT = "*, stream:streams(id,name,area:areas(kind)), project:projects(id,name), goal:goals(id,title)";
+const SB_TASK_SELECT = "*, stream:streams(id,name,area:areas(kind)), project:projects(id,name), goal:goals(id,title), assignee:people(id,name,kind,agent_key,status)";
 
 function sbRowToTask(row) {
   if (!row) return null;
@@ -146,6 +161,8 @@ function sbRowToTask(row) {
     project_id: row.project_id ?? null,
     stream_id: row.stream_id ?? null,
     goal_id: row.goal_id ?? null,
+    assignee_id: row.assignee_id ?? null,
+    assignee: row.assignee?.name ?? null,
     project: row.project?.name ?? null,
     stream: row.stream?.name ?? null,
     goal: row.goal?.title ?? null,
@@ -241,6 +258,34 @@ function memoryRepo() {
     },
     async listTasks() {
       return store.tasks;
+    },
+    async getAgents() {
+      return store.people?.filter((p) => p.kind === "agent") ?? [];
+    },
+    async getAgent(agentKey) {
+      const agent = (store.people ?? []).find((p) => p.kind === "agent" && p.agent_key === agentKey) || null;
+      return { agent, tasks: agent ? store.tasks.filter((t) => t.assignee_id === agent.id) : [] };
+    },
+    async getAgentTasks(agentKey) {
+      const agent = (store.people ?? []).find((p) => p.kind === "agent" && p.agent_key === agentKey) || null;
+      return { agent, tasks: agent ? store.tasks.filter((t) => t.assignee_id === agent.id) : [] };
+    },
+    async assignTaskToAgent(taskId, agentKey, note, source) {
+      const agent = (store.people ?? []).find((p) => p.kind === "agent" && p.agent_key === agentKey);
+      if (!agent) throw new Error(`Agent not found: ${agentKey}`);
+      return { agent, task: updateTask(taskId, { assignee_id: agent.id, event_type: "assigned_to_agent", note }, source) };
+    },
+    async agentUpdateTask(taskId, agentKey, input, source) {
+      const agent = (store.people ?? []).find((p) => p.kind === "agent" && p.agent_key === agentKey);
+      if (!agent) throw new Error(`Agent not found: ${agentKey}`);
+      const task = updateTask(taskId, { ...(input?.changes || {}), status: input?.status, event_type: input?.eventType || "agent_progress", note: input?.note || input?.summary }, source);
+      return { agent, task };
+    },
+    async agentCheckin(agentKey, status, note) {
+      const agent = (store.people ?? []).find((p) => p.kind === "agent" && p.agent_key === agentKey);
+      if (!agent) throw new Error(`Agent not found: ${agentKey}`);
+      Object.assign(agent, { status: status || "idle", notes: note ? [agent.notes, note].filter(Boolean).join("\n\n") : agent.notes, last_seen_at: now() });
+      return agent;
     },
     async deleteTask(id) {
       const idx = store.tasks.findIndex((t) => t.id === id);
@@ -405,11 +450,11 @@ function supabaseRepo() {
     const {
       event_type: eventType, note: changeNote, due_date: dueDate, area, stream,
       status, priority, title, description, due_at: dueAtIn, stream_id, project_id, goal_id,
-      effort_minutes: effortMinutesIn, effortMinutes,
+      assignee_id, assigneeId, effort_minutes: effortMinutesIn, effortMinutes,
       ...unknown
     } = changes;
     const patch = { updated_at: new Date().toISOString() };
-    if (status) patch.status = status;
+    if (status) patch.status = status === "progress" ? "in_progress" : status;
     if (priority) patch.priority = String(priority).toLowerCase();
     if (title) patch.title = title;
     if (description !== undefined) patch.description = description;
@@ -419,6 +464,8 @@ function supabaseRepo() {
     if (project_id !== undefined) patch.project_id = project_id;
     if (goal_id !== undefined) patch.goal_id = goal_id;
     if (stream_id !== undefined) patch.stream_id = stream_id;
+    if (assignee_id !== undefined) patch.assignee_id = assignee_id;
+    if (assigneeId !== undefined) patch.assignee_id = assigneeId;
     if (effortMinutesIn !== undefined) patch.effort_minutes = effortMinutesIn;
     if (effortMinutes !== undefined) patch.effort_minutes = effortMinutes;
     // area/stream → stream_id (code-only area wiring); explicit stream_id above wins.
@@ -741,6 +788,103 @@ function supabaseRepo() {
     return (data || []).map(sbRowToTask);
   }
 
+  async function getAgents() {
+    const ownerId = await getOwnerId();
+    const { data, error } = await supabase
+      .from("people")
+      .select("*")
+      .eq("owner_id", ownerId)
+      .eq("kind", "agent")
+      .order("name", { ascending: true });
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  async function resolveAgent(agentKey) {
+    const ownerId = await getOwnerId();
+    const key = String(agentKey || "").trim();
+    if (!key) throw new Error("agent_key is required.");
+    const { data, error } = await supabase
+      .from("people")
+      .select("*")
+      .eq("owner_id", ownerId)
+      .eq("kind", "agent")
+      .eq("agent_key", key)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) throw new Error(`Agent not found: ${key}`);
+    return data;
+  }
+
+  async function getAgent(agentKey) {
+    const agent = await resolveAgent(agentKey);
+    const tasks = await getAgentTasks(agent.agent_key);
+    return { agent, tasks };
+  }
+
+  async function getAgentTasks(agentKey, status = "active") {
+    const agent = await resolveAgent(agentKey);
+    let query = tasksSelect().eq("assignee_id", agent.id).order("due_at", { ascending: true, nullsFirst: false });
+    if (status === "active") query = query.not("status", "in", "(done,skipped)");
+    else if (status && status !== "all") query = query.eq("status", status === "progress" ? "in_progress" : status);
+    const { data, error } = await bounded(query);
+    if (error) throw new Error(error.message);
+    return { agent, tasks: (data || []).map(sbRowToTask) };
+  }
+
+  async function assignTaskToAgent(taskId, agentKey, note, source) {
+    const agent = await resolveAgent(agentKey);
+    const task = await updateTask(
+      taskId,
+      { assignee_id: agent.id, event_type: "assigned_to_agent" },
+      note || `Assigned to ${agent.name}`,
+      source,
+    );
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    return { agent, task };
+  }
+
+  async function agentUpdateTask(taskId, agentKey, input = {}, source) {
+    const agent = await resolveAgent(agentKey);
+    const ownerId = await getOwnerId();
+    await supabase
+      .from("people")
+      .update({ status: input.agentStatus || "working", last_seen_at: new Date().toISOString() })
+      .eq("id", agent.id)
+      .eq("owner_id", ownerId);
+    const task = await updateTask(
+      taskId,
+      {
+        ...(input.status ? { status: input.status } : {}),
+        ...(input.changes || {}),
+        event_type: input.eventType || "agent_progress",
+      },
+      input.note || input.summary || `${agent.name} updated progress.`,
+      source,
+    );
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    return { agent: { ...agent, status: input.agentStatus || "working" }, task };
+  }
+
+  async function agentCheckin(agentKey, status, note) {
+    const agent = await resolveAgent(agentKey);
+    const ownerId = await getOwnerId();
+    const nextStatus = ["idle", "working", "blocked", "offline"].includes(status) ? status : "idle";
+    const { data, error } = await supabase
+      .from("people")
+      .update({
+        status: nextStatus,
+        notes: note ? [agent.notes, note].filter(Boolean).join("\n\n") : agent.notes,
+        last_seen_at: new Date().toISOString(),
+      })
+      .eq("id", agent.id)
+      .eq("owner_id", ownerId)
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
   /** Owner-scoped HARD delete (no `deleted` status in the enum without a migration;
    *  task_events cascade via FK). Returns null if the task doesn't exist. */
   async function deleteTask(id) {
@@ -816,6 +960,12 @@ function supabaseRepo() {
     capture,
     context,
     listTasks,
+    getAgents,
+    getAgent,
+    getAgentTasks,
+    assignTaskToAgent,
+    agentUpdateTask,
+    agentCheckin,
     deleteTask,
     prepareWeeklyReview,
     getGoalPlan,
@@ -917,7 +1067,7 @@ function createTask(input, source = "external_api") {
   return task;
 }
 
-const TASK_PATCH_FIELDS = ["title", "description", "status", "priority", "due_date", "due_at", "area", "stream", "project", "flexibility", "effort_minutes", "effortMinutes", "project_id", "goal_id", "stream_id"];
+const TASK_PATCH_FIELDS = ["title", "description", "status", "priority", "due_date", "due_at", "area", "stream", "project", "flexibility", "effort_minutes", "effortMinutes", "project_id", "goal_id", "stream_id", "assignee_id", "assigneeId"];
 
 function updateTask(id, input, source = "external_api") {
   const index = store.tasks.findIndex((task) => task.id === id);
@@ -1128,6 +1278,15 @@ const toolDefinitions = [
   ["brain_prepare_weekly_review", "Summarize the current planning week.", objectSchema({ date: string("ISO date within the requested week") })],
   ["brain_get_plan", "Fetch a goal's markdown plan (its current content, or null if none).", objectSchema({ goal_id: string("Goal id") }, ["goal_id"])],
   ["brain_update_plan", "Create or replace a goal's markdown plan. Writes an audited revision (source=mcp). Use to draft/update the plan as the goal evolves.", objectSchema({ goal_id: string("Goal id"), content: string("Full markdown plan content"), note: string("Optional reason for the update") }, ["goal_id", "content"])],
+  ["brain_get_agents", "List assignable OpenClaw/AI agents registered in TripzOS People.", objectSchema({})],
+  ["brain_get_agent", "Get one agent and its active task queue.", objectSchema({ agent_key: string("Stable agent key, e.g. openclaw-main") }, ["agent_key"])],
+  ["brain_get_agent_tasks", "Get tasks assigned to an agent. status may be active, all, todo, progress, blocked, done, or skipped.", objectSchema({ agent_key: string("Stable agent key"), status: string("Optional status filter; defaults to active") }, ["agent_key"])],
+  ["brain_assign_task", "Assign a task to an agent and append an audited event.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), note: string("Optional assignment note") }, ["task_id", "agent_key"])],
+  ["brain_agent_start_task", "Mark an assigned task as in progress for an agent and append an audited event.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), note: string("Optional start note") }, ["task_id", "agent_key"])],
+  ["brain_agent_update_task", "Append agent progress and optionally patch task fields. changes may include title, description, priority, due_at, effortMinutes, etc.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), note: string("Progress note"), changes: { type: "object" }, status: string("Optional task status") }, ["task_id", "agent_key", "note"])],
+  ["brain_agent_complete_task", "Mark an agent task complete with a summary/artifacts note.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), summary: string("Completion summary"), artifacts: { type: "array", items: { type: "string" } } }, ["task_id", "agent_key", "summary"])],
+  ["brain_agent_block_task", "Mark an agent task blocked with a reason.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), reason: string("Blocker reason") }, ["task_id", "agent_key", "reason"])],
+  ["brain_agent_checkin", "Update agent availability/status without changing a task.", objectSchema({ agent_key: string("Stable agent key"), status: { type: "string", enum: ["idle", "working", "blocked", "offline"] }, note: string("Optional check-in note") }, ["agent_key", "status"])],
 ].map(([name, description, inputSchema]) => ({ name, description, inputSchema }));
 
 const resources = [
@@ -1186,6 +1345,47 @@ async function callTool(name, args = {}) {
   if (name === "brain_prepare_weekly_review") return repo.prepareWeeklyReview(args.date);
   if (name === "brain_get_plan") return repo.getGoalPlan(args.goal_id);
   if (name === "brain_update_plan") return repo.upsertGoalPlan(args.goal_id, args.content, args.note, "mcp");
+  if (name === "brain_get_agents") return repo.getAgents();
+  if (name === "brain_get_agent") return repo.getAgent(args.agent_key);
+  if (name === "brain_get_agent_tasks") return repo.getAgentTasks(args.agent_key, args.status || "active");
+  if (name === "brain_assign_task") return repo.assignTaskToAgent(args.task_id, args.agent_key, args.note, "mcp");
+  if (name === "brain_agent_start_task") {
+    return repo.agentUpdateTask(args.task_id, args.agent_key, {
+      status: "progress",
+      eventType: "agent_started",
+      note: args.note || "Agent started work.",
+      agentStatus: "working",
+    }, "mcp");
+  }
+  if (name === "brain_agent_update_task") {
+    return repo.agentUpdateTask(args.task_id, args.agent_key, {
+      status: args.status,
+      changes: args.changes || {},
+      eventType: "agent_progress",
+      note: args.note,
+      agentStatus: "working",
+    }, "mcp");
+  }
+  if (name === "brain_agent_complete_task") {
+    const artifacts = Array.isArray(args.artifacts) && args.artifacts.length
+      ? `\n\nArtifacts:\n${args.artifacts.map((item) => `- ${item}`).join("\n")}`
+      : "";
+    return repo.agentUpdateTask(args.task_id, args.agent_key, {
+      status: "done",
+      eventType: "agent_completed",
+      summary: `${args.summary}${artifacts}`,
+      agentStatus: "idle",
+    }, "mcp");
+  }
+  if (name === "brain_agent_block_task") {
+    return repo.agentUpdateTask(args.task_id, args.agent_key, {
+      status: "blocked",
+      eventType: "agent_blocked",
+      note: args.reason,
+      agentStatus: "blocked",
+    }, "mcp");
+  }
+  if (name === "brain_agent_checkin") return repo.agentCheckin(args.agent_key, args.status, args.note);
   throw new Error(`Unknown MCP tool: ${name}`);
 }
 
@@ -1474,7 +1674,7 @@ Answering questions:
 
 Proposing drafts (call a tool only when the user clearly wants to add/log/move something — one draft per distinct item):
 - create_task_draft — a NEW task. First check HINTS.possibleDuplicate and CONTEXT.recentTasks: if an active or completed task already covers it, do NOT create a draft; name the existing task (title, status, id) and suggest a note, reopen, or reschedule instead. Otherwise write a clear imperative title and a 1–3 sentence description (intent + definition of done). Set area "Work" for company stream/project work, else "Personal". Map streamId/projectId/goalId ONLY to ids present in CONTEXT, else null — never invent ids. Personal streams are valid: for gym/fitness/health/training tasks use the personal Health & Fitness stream id when present in CONTEXT.streams; for learning use Learning; for habits use Mindset & Habits. Infer priority, a due bucket (today/tomorrow/backlog) and effortMinutes when implied; set dueAt (ISO) only when a clock time is stated.
-- Assignment — when the user says assign/owner/person names like Arya, Kajal, or Sanjeet, map assigneeId ONLY from CONTEXT.people. Set assigneeName to the matched person name. If the actor is a team member creating their own work and no other assignee is named, assign it to the actor when their name exists in CONTEXT.people. Leave assigneeId null for Sanjeet-owned/unassigned company work.
+- Assignment — when the user says assign/owner/person names like Arya, Kajal, Sanjeet, OpenClaw Main Agent, Finance Agent, or Engineering Agent, map assigneeId ONLY from CONTEXT.people. People may be humans or agents; agents have kind="agent", agentKey, status, and capabilities. Set assigneeName to the matched person/agent name. If the actor is a team member creating their own work and no other assignee is named, assign it to the actor when their name exists in CONTEXT.people. Leave assigneeId null for Sanjeet-owned/unassigned company work.
 - TripzOS issue reports — if the user says the app/Brain/goal submission/task update/install flow is broken, buggy, stuck, or confusing, create a Work task draft for the engineering/main OpenClaw agent to investigate. Prefer the Tech stream if present; use a TripzOS/Orbit project only if one exists in CONTEXT.projects, otherwise leave projectId null. Tag it with "tripzos-issue" and "agent-candidate". Include reproduction steps, expected behavior, actual behavior, affected screen, and the user's exact symptom when available. Use priority High for blocking create/update/login/Brain failures, otherwise Medium. Do not claim an agent has started; say you drafted an issue task for confirmation.
 - create_goal_draft — a NEW measurable outcome/goal. Use this when the owner says "goal", "target", "objective", "plan to", "I want to achieve", or asks to create a plan/roadmap. First check HINTS.possibleGoalDuplicate and CONTEXT.goals: if a similar goal already exists, do NOT create a duplicate; refer to the existing goal and suggest updating its plan or adding tasks. Map area, streamId, and projectId only from CONTEXT. For personal fitness goals use the Health & Fitness stream id when present. Use metric/currentValue/targetValue/targetDate when implied. Include planMd as concise markdown bullets/checkpoints when the owner asks for a plan or the goal needs one.
 - update_task_draft — change an EXISTING task. Use add_note, complete, block, skip, reschedule, or update_fields. taskId MUST be an exact id from CONTEXT; never invent or shorten ids. HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present. For priority/time/due/effort/title/details/assignee changes, use action="update_fields" and include only the concrete fields to change: priority, dueAt, effortMinutes, title, description, assigneeId, assigneeName. Use assigneeId only from CONTEXT.people; use null only when assigning back to Sanjeet/unassigned owner work.

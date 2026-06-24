@@ -163,6 +163,11 @@ export type Person = {
   role: string | null;
   notes: string | null;
   followUpAt: string | null;
+  kind: "human" | "agent";
+  agentKey: string | null;
+  status: "idle" | "working" | "blocked" | "offline";
+  capabilities: string[];
+  lastSeenAt: string | null;
 };
 
 export type Note = {

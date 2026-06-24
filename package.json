@@ -9,6 +9,7 @@
     "preview": "vite preview --host 0.0.0.0",
     "brain": "node server/brain-api.mjs",
     "db:apply": "node supabase/apply.mjs",
+    "db:seed-agents": "node supabase/seed-agents.mjs",
     "db:types": "supabase gen types typescript --project-id $SUPABASE_PROJECT_ID --schema public > src/types/database.ts",
     "prepush": "bash scripts/prepush.sh",
     "openclaw:bootstrap": "bash scripts/openclaw/bootstrap.sh",

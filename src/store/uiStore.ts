@@ -5,7 +5,7 @@ import type { TaskAction } from "@/types/domain";
 type SheetView = "details" | "action-form";
 
 export type AssistantReference = {
-  kind: "stream" | "project" | "task" | "goal";
+  kind: "stream" | "project" | "task" | "goal" | "person";
   id: string;
   name: string;
   area?: "work" | "personal";

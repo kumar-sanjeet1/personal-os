@@ -213,7 +213,36 @@ brain_record_event
 brain_propose_reschedule
 brain_approve_proposal
 brain_prepare_weekly_review
+brain_get_agents
+brain_get_agent
+brain_get_agent_tasks
+brain_assign_task
+brain_agent_start_task
+brain_agent_update_task
+brain_agent_complete_task
+brain_agent_block_task
+brain_agent_checkin
 ```
+
+### Agent Workforce
+
+OpenClaw agents are modeled as assignable `people` rows with `kind='agent'`.
+This keeps task ownership unified: humans and agents both receive work through
+`tasks.assignee_id`, and every update remains visible in the same task timeline.
+
+Agent metadata:
+
+```text
+people.kind          human | agent
+people.agent_key     stable key such as openclaw-main or finance-agent
+people.status        idle | working | blocked | offline
+people.capabilities  text[] such as code, finance, seo, deploy
+people.last_seen_at  latest MCP check-in
+```
+
+Agents may write progress directly to `task_events` and update ordinary task
+fields. Destructive actions and major planning changes should still use the
+existing proposal/approval workflow.
 
 ### MCP Resources
 

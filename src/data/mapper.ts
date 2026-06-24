@@ -199,6 +199,11 @@ export function dbPersonToUi(row: PersonRow): Person {
     role: row.role,
     notes: row.notes,
     followUpAt: row.follow_up_at,
+    kind: row.kind ?? "human",
+    agentKey: row.agent_key ?? null,
+    status: row.status ?? "idle",
+    capabilities: row.capabilities ?? [],
+    lastSeenAt: row.last_seen_at ?? null,
   };
 }
 

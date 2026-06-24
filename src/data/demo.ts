@@ -158,9 +158,10 @@ function mkLog(id: string, habitId: string, log_date: string, status: string): H
 }
 
 const people: Person[] = [
-  { id: "pe-meera", name: "Meera Iyer", role: "Operations lead", notes: "Owns hiring + finance ops.", followUpAt: at(1) },
-  { id: "pe-rohan", name: "Rohan Das", role: "Product designer", notes: "Landing page + brand.", followUpAt: at(3) },
-  { id: "pe-aanya", name: "Aanya Sharma", role: "Senior engineer", notes: "Payments + infra.", followUpAt: null },
+  { id: "pe-meera", name: "Meera Iyer", role: "Operations lead", notes: "Owns hiring + finance ops.", followUpAt: at(1), kind: "human", agentKey: null, status: "idle", capabilities: [], lastSeenAt: null },
+  { id: "pe-rohan", name: "Rohan Das", role: "Product designer", notes: "Landing page + brand.", followUpAt: at(3), kind: "human", agentKey: null, status: "idle", capabilities: [], lastSeenAt: null },
+  { id: "pe-aanya", name: "Aanya Sharma", role: "Senior engineer", notes: "Payments + infra.", followUpAt: null, kind: "human", agentKey: null, status: "idle", capabilities: [], lastSeenAt: null },
+  { id: "pe-agent-main", name: "OpenClaw Main Agent", role: "General AI operator", notes: "Can triage tasks, write code, and report progress via MCP.", followUpAt: null, kind: "agent", agentKey: "openclaw-main", status: "idle", capabilities: ["code", "triage", "planning"], lastSeenAt: at(0) },
 ];
 
 const notes: Note[] = [

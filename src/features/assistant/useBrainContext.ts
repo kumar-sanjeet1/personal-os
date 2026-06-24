@@ -47,6 +47,7 @@ export function useBrainContext(): BrainContext {
             if (focusedReference.kind === "project") return task.projectId === focusedReference.id;
             if (focusedReference.kind === "task") return task.id === focusedReference.id;
             if (focusedReference.kind === "goal") return task.goalId === focusedReference.id;
+            if (focusedReference.kind === "person") return task.assigneeId === focusedReference.id;
             return false;
           })
         : [];
@@ -123,7 +124,14 @@ export function useBrainContext(): BrainContext {
           targetValue: g.targetValue,
           targetDate: g.targetDate,
         })),
-        people: (people.data ?? []).map((p) => ({ id: p.id, name: p.name })),
+        people: (people.data ?? []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          kind: p.kind,
+          agentKey: p.agentKey,
+          status: p.status,
+          capabilities: p.capabilities,
+        })),
         exercises: (exercises.data ?? []).map((e) => ({ name: e.name, muscleGroup: e.muscleGroup })),
         recentWorkouts: (performances.data ?? [])
           .slice(0, 12)

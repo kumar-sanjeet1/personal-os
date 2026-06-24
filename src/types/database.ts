@@ -53,9 +53,9 @@ export interface Database {
         Relationships: [];
       };
       people: {
-        Row: { id: string; owner_id: string; name: string; role: string | null; notes: string | null; follow_up_at: string | null; created_at: string };
-        Insert: { id?: string; owner_id: string; name: string; role?: string | null; notes?: string | null; follow_up_at?: string | null; created_at?: string };
-        Update: { id?: string; owner_id?: string; name?: string; role?: string | null; notes?: string | null; follow_up_at?: string | null; created_at?: string };
+        Row: { id: string; owner_id: string; name: string; role: string | null; notes: string | null; follow_up_at: string | null; kind: "human" | "agent"; agent_key: string | null; status: "idle" | "working" | "blocked" | "offline"; capabilities: string[]; last_seen_at: string | null; created_at: string };
+        Insert: { id?: string; owner_id: string; name: string; role?: string | null; notes?: string | null; follow_up_at?: string | null; kind?: "human" | "agent"; agent_key?: string | null; status?: "idle" | "working" | "blocked" | "offline"; capabilities?: string[]; last_seen_at?: string | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; name?: string; role?: string | null; notes?: string | null; follow_up_at?: string | null; kind?: "human" | "agent"; agent_key?: string | null; status?: "idle" | "working" | "blocked" | "offline"; capabilities?: string[]; last_seen_at?: string | null; created_at?: string };
         Relationships: [];
       };
       projects: {
