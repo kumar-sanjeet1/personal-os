@@ -193,14 +193,27 @@ export function dbHabitToUi(row: HabitRow): Habit {
 }
 
 export function dbPersonToUi(row: PersonRow): Person {
+  const role = row.role ?? "";
+  const roleKey = role.match(/^agent:?\s*([a-z0-9._-]+)?/i)?.[1] ?? null;
+  const inferredAgent = row.kind === "agent" || /^agent\b/i.test(role) || /\bagent\b/i.test(row.name);
+  const agentKey =
+    row.agent_key ??
+    roleKey ??
+    (inferredAgent
+      ? row.name
+          .toLowerCase()
+          .replace(/agent$/i, "")
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "") || null
+      : null);
   return {
     id: row.id,
     name: row.name,
     role: row.role,
     notes: row.notes,
     followUpAt: row.follow_up_at,
-    kind: row.kind ?? "human",
-    agentKey: row.agent_key ?? null,
+    kind: row.kind ?? (inferredAgent ? "agent" : "human"),
+    agentKey,
     status: row.status ?? "idle",
     capabilities: row.capabilities ?? [],
     lastSeenAt: row.last_seen_at ?? null,

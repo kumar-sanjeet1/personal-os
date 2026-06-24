@@ -145,7 +145,7 @@ async function getOwnerId() {
   return cachedOwnerId;
 }
 
-const SB_TASK_SELECT = "*, stream:streams(id,name,area:areas(kind)), project:projects(id,name), goal:goals(id,title), assignee:people(id,name,kind,agent_key,status)";
+const SB_TASK_SELECT = "*, stream:streams(id,name,area:areas(kind)), project:projects(id,name), goal:goals(id,title), assignee:people(id,name)";
 
 function sbRowToTask(row) {
   if (!row) return null;
@@ -178,6 +178,36 @@ function sbRowToTask(row) {
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
+}
+
+function slugAgentKey(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/agent$/i, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "") || null;
+}
+
+function normalizePersonRow(row) {
+  if (!row) return null;
+  const role = String(row.role || "");
+  const roleKey = role.match(/^agent:?\s*([a-z0-9._-]+)?/i)?.[1] ?? null;
+  const isAgent =
+    row.kind === "agent" ||
+    /^agent\b/i.test(role) ||
+    /\bagent\b/i.test(String(row.name || ""));
+  return {
+    ...row,
+    kind: row.kind ?? (isAgent ? "agent" : "human"),
+    agent_key: row.agent_key ?? roleKey ?? (isAgent ? slugAgentKey(row.name) : null),
+    status: row.status ?? "idle",
+    capabilities: row.capabilities ?? [],
+    last_seen_at: row.last_seen_at ?? null,
+  };
+}
+
+function isMissingPeopleAgentColumns(error) {
+  return /people\.(kind|agent_key|status|capabilities|last_seen_at)|column .* does not exist/i.test(error?.message || "");
 }
 
 /** Async repo backed by the in-memory prototype store. */
@@ -790,30 +820,49 @@ function supabaseRepo() {
 
   async function getAgents() {
     const ownerId = await getOwnerId();
-    const { data, error } = await supabase
+    const full = await supabase
       .from("people")
       .select("*")
       .eq("owner_id", ownerId)
       .eq("kind", "agent")
       .order("name", { ascending: true });
+    if (!full.error) return (full.data || []).map(normalizePersonRow);
+    if (!isMissingPeopleAgentColumns(full.error)) throw new Error(full.error.message);
+
+    const { data, error } = await supabase
+      .from("people")
+      .select("id,owner_id,name,role,notes,follow_up_at,created_at")
+      .eq("owner_id", ownerId)
+      .or("role.ilike.Agent%,name.ilike.%Agent%")
+      .order("name", { ascending: true });
     if (error) throw new Error(error.message);
-    return data || [];
+    return (data || []).map(normalizePersonRow);
   }
 
   async function resolveAgent(agentKey) {
     const ownerId = await getOwnerId();
     const key = String(agentKey || "").trim();
     if (!key) throw new Error("agent_key is required.");
-    const { data, error } = await supabase
+    const full = await supabase
       .from("people")
       .select("*")
       .eq("owner_id", ownerId)
       .eq("kind", "agent")
       .eq("agent_key", key)
       .maybeSingle();
+    if (!full.error && full.data) return normalizePersonRow(full.data);
+    if (full.error && !isMissingPeopleAgentColumns(full.error)) throw new Error(full.error.message);
+
+    const { data, error } = await supabase
+      .from("people")
+      .select("id,owner_id,name,role,notes,follow_up_at,created_at")
+      .eq("owner_id", ownerId)
+      .or("role.ilike.Agent%,name.ilike.%Agent%")
+      .limit(200);
     if (error) throw new Error(error.message);
-    if (!data) throw new Error(`Agent not found: ${key}`);
-    return data;
+    const match = (data || []).map(normalizePersonRow).find((person) => person.agent_key === key);
+    if (!match) throw new Error(`Agent not found: ${key}`);
+    return match;
   }
 
   async function getAgent(agentKey) {
@@ -847,11 +896,12 @@ function supabaseRepo() {
   async function agentUpdateTask(taskId, agentKey, input = {}, source) {
     const agent = await resolveAgent(agentKey);
     const ownerId = await getOwnerId();
-    await supabase
+    const statusUpdate = await supabase
       .from("people")
       .update({ status: input.agentStatus || "working", last_seen_at: new Date().toISOString() })
       .eq("id", agent.id)
       .eq("owner_id", ownerId);
+    if (statusUpdate.error && !isMissingPeopleAgentColumns(statusUpdate.error)) throw new Error(statusUpdate.error.message);
     const task = await updateTask(
       taskId,
       {
@@ -870,7 +920,7 @@ function supabaseRepo() {
     const agent = await resolveAgent(agentKey);
     const ownerId = await getOwnerId();
     const nextStatus = ["idle", "working", "blocked", "offline"].includes(status) ? status : "idle";
-    const { data, error } = await supabase
+    const full = await supabase
       .from("people")
       .update({
         status: nextStatus,
@@ -881,8 +931,20 @@ function supabaseRepo() {
       .eq("owner_id", ownerId)
       .select("*")
       .single();
+    if (!full.error) return normalizePersonRow(full.data);
+    if (!isMissingPeopleAgentColumns(full.error)) throw new Error(full.error.message);
+
+    const { data, error } = await supabase
+      .from("people")
+      .update({
+        notes: note ? [agent.notes, `Status: ${nextStatus}. ${note}`].filter(Boolean).join("\n\n") : agent.notes,
+      })
+      .eq("id", agent.id)
+      .eq("owner_id", ownerId)
+      .select("id,owner_id,name,role,notes,follow_up_at,created_at")
+      .single();
     if (error) throw new Error(error.message);
-    return data;
+    return { ...normalizePersonRow(data), status: nextStatus, last_seen_at: new Date().toISOString() };
   }
 
   /** Owner-scoped HARD delete (no `deleted` status in the enum without a migration;

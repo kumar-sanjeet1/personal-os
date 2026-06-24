@@ -60,7 +60,7 @@ const AGENTS = [
 const ownerId = await resolveOwnerId();
 
 for (const agent of AGENTS) {
-  const { error } = await supabase.from("people").upsert(
+  const full = await supabase.from("people").upsert(
     {
       owner_id: ownerId,
       kind: "agent",
@@ -70,7 +70,29 @@ for (const agent of AGENTS) {
     },
     { onConflict: "owner_id,agent_key" },
   );
-  if (error) throw new Error(`Failed to seed ${agent.agent_key}: ${error.message}`);
+  if (full.error && !/column .* does not exist|people\.(kind|agent_key|status|capabilities|last_seen_at)/i.test(full.error.message)) {
+    throw new Error(`Failed to seed ${agent.agent_key}: ${full.error.message}`);
+  }
+
+  if (full.error) {
+    const { data: existing, error: lookupError } = await supabase
+      .from("people")
+      .select("id")
+      .eq("owner_id", ownerId)
+      .eq("name", agent.name)
+      .maybeSingle();
+    if (lookupError) throw new Error(`Failed to look up ${agent.agent_key}: ${lookupError.message}`);
+    const legacyPayload = {
+      owner_id: ownerId,
+      name: agent.name,
+      role: `Agent:${agent.agent_key}`,
+      notes: `${agent.notes}\n\nCapabilities: ${agent.capabilities.join(", ")}`,
+    };
+    const result = existing?.id
+      ? await supabase.from("people").update(legacyPayload).eq("id", existing.id)
+      : await supabase.from("people").insert(legacyPayload);
+    if (result.error) throw new Error(`Failed to seed legacy ${agent.agent_key}: ${result.error.message}`);
+  }
   console.log(`✓ ${agent.name} (${agent.agent_key})`);
 }
 
