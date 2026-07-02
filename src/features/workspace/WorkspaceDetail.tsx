@@ -6,6 +6,7 @@ import {
   Check,
   ClipboardCheck,
   Clock3,
+  History,
   MessageSquareText,
   RefreshCw,
   ShieldAlert,
@@ -22,6 +23,8 @@ import { EmptyState, ErrorState } from "@/components/shared/EmptyState";
 import { Markdown } from "@/components/shared/Markdown";
 import { SectionHeader } from "@/components/shared/SectionHeader";
 import { TaskCardSkeleton } from "@/components/shared/TaskCardSkeleton";
+import { useProjects } from "@/hooks/useProjects";
+import { useStreams } from "@/hooks/useStreams";
 import {
   useAddWorkspaceComment,
   useConvertWorkspaceItems,
@@ -59,6 +62,10 @@ export function WorkspaceDetail() {
   const { proposalId } = useParams();
   const navigate = useNavigate();
   const { data: proposal, isLoading, error } = useWorkspaceProposal(proposalId);
+  const { data: streams = [] } = useStreams({ areaKind: "work" });
+  const { data: projects = [] } = useProjects();
+  const streamMap = useMemo(() => new Map(streams.map((stream) => [stream.id, stream.name])), [streams]);
+  const projectMap = useMemo(() => new Map(projects.map((project) => [project.id, project.name])), [projects]);
 
   if (isLoading) {
     return (
@@ -89,12 +96,16 @@ export function WorkspaceDetail() {
         Workspace
       </Link>
 
-      <ProposalHero proposal={proposal} />
+      <ProposalHero
+        proposal={proposal}
+        streamName={proposal.streamId ? streamMap.get(proposal.streamId) : undefined}
+        projectName={proposal.projectId ? projectMap.get(proposal.projectId) : undefined}
+      />
 
       <div className="grid gap-6 xl:grid-cols-[1.35fr_0.85fr]">
         <div className="space-y-6">
           <ExecutionBrief proposal={proposal} />
-          <SuggestedItems proposal={proposal} />
+          <SuggestedItems proposal={proposal} streamMap={streamMap} projectMap={projectMap} />
         </div>
         <div className="space-y-6">
           <ApprovalPanel proposal={proposal} />
@@ -105,8 +116,21 @@ export function WorkspaceDetail() {
   );
 }
 
-function ProposalHero({ proposal }: { proposal: WorkspaceProposal }) {
-  const context = [proposal.clientName, proposal.productName].filter(Boolean).join(" / ");
+function ProposalHero({
+  proposal,
+  streamName,
+  projectName,
+}: {
+  proposal: WorkspaceProposal;
+  streamName?: string;
+  projectName?: string;
+}) {
+  const labels = [
+    streamName && `Stream: ${streamName}`,
+    projectName && `Project: ${projectName}`,
+    proposal.productName && `Product: ${proposal.productName}`,
+    proposal.clientName && `Client: ${proposal.clientName}`,
+  ].filter(Boolean) as string[];
   return (
     <div className="rounded-3xl border bg-gradient-to-br from-blue-50 via-card to-violet-50 p-5 shadow-card">
       <div className="space-y-4">
@@ -128,7 +152,11 @@ function ProposalHero({ proposal }: { proposal: WorkspaceProposal }) {
         </div>
         <div>
           <h1 className="text-2xl font-semibold leading-tight tracking-tight text-foreground">{proposal.title}</h1>
-          {context && <p className="mt-1 text-sm font-medium text-orbit-primary">{context}</p>}
+          {labels.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {labels.map((label) => <Badge key={label} variant="neutral">{label}</Badge>)}
+            </div>
+          )}
         </div>
         <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">{proposal.summary}</p>
       </div>
@@ -199,7 +227,15 @@ function BriefBlock({ title, children }: { title: string; children: ReactNode })
   );
 }
 
-function SuggestedItems({ proposal }: { proposal: WorkspaceProposal }) {
+function SuggestedItems({
+  proposal,
+  streamMap,
+  projectMap,
+}: {
+  proposal: WorkspaceProposal;
+  streamMap: Map<string, string>;
+  projectMap: Map<string, string>;
+}) {
   const [selected, setSelected] = useState<string[]>([]);
   const convert = useConvertWorkspaceItems(proposal.id);
   const openItems = useMemo(
@@ -250,6 +286,8 @@ function SuggestedItems({ proposal }: { proposal: WorkspaceProposal }) {
               item={item}
               selected={selected.includes(item.id)}
               onToggle={() => toggle(item.id)}
+              streamName={(item.streamId ?? proposal.streamId) ? streamMap.get((item.streamId ?? proposal.streamId)!) : undefined}
+              projectName={(item.projectId ?? proposal.projectId) ? projectMap.get((item.projectId ?? proposal.projectId)!) : undefined}
             />
           ))
         )}
@@ -262,12 +300,20 @@ function ProposalItemCard({
   item,
   selected,
   onToggle,
+  streamName,
+  projectName,
 }: {
   item: WorkspaceProposalItem;
   selected: boolean;
   onToggle: () => void;
+  streamName?: string;
+  projectName?: string;
 }) {
   const converted = Boolean(item.convertedTaskId);
+  const scopeLabels = [
+    streamName && `Stream: ${streamName}`,
+    projectName && `Project: ${projectName}`,
+  ].filter(Boolean) as string[];
   return (
     <Card className={cn(selected && !converted && "border-primary/40 bg-blue-50/30")}>
       <CardContent className="flex gap-3 p-4">
@@ -291,6 +337,7 @@ function ProposalItemCard({
           {item.description && <p className="text-sm leading-relaxed text-muted-foreground">{item.description}</p>}
           <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
             {item.effortMinutes != null && <span>{item.effortMinutes}m effort</span>}
+            {scopeLabels.map((label) => <Badge key={label} variant="neutral">{label}</Badge>)}
             {item.tags.map((tag) => <Badge key={tag} variant="neutral">{tag}</Badge>)}
           </div>
         </div>
@@ -369,28 +416,12 @@ function DiscussionPanel({ proposal }: { proposal: WorkspaceProposal }) {
     }
   }
 
-  const timeline = [
-    ...proposal.events.map((event) => ({
-      id: `event:${event.id}`,
-      type: "event",
-      title: event.eventType.replace(/_/g, " "),
-      body: event.note,
-      actor: event.source,
-      createdAt: event.createdAt,
-    })),
-    ...proposal.comments.map((item) => ({
-      id: `comment:${item.id}`,
-      type: "comment",
-      title: item.authorAgentKey ? `Comment from ${item.authorAgentKey}` : "Admin comment",
-      body: item.body,
-      actor: item.source,
-      createdAt: item.createdAt,
-    })),
-  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const comments = [...proposal.comments].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  const events = [...proposal.events].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
   return (
     <section className="space-y-3">
-      <SectionHeader eyebrow="Discussion" title="Comments & history" />
+      <SectionHeader eyebrow="Discussion" title="Comments" />
       <Card>
         <CardContent className="space-y-3 p-4">
           <Textarea
@@ -406,22 +437,85 @@ function DiscussionPanel({ proposal }: { proposal: WorkspaceProposal }) {
       </Card>
 
       <div className="space-y-2">
-        {timeline.length === 0 ? (
-          <EmptyState icon={MessageSquareText} title="No discussion yet" hint="Comments and agent revisions will appear here." />
+        {comments.length === 0 ? (
+          <EmptyState icon={MessageSquareText} title="No discussion yet" hint="Comments from you and agents will appear here." />
         ) : (
-          timeline.map((item) => (
-            <Card key={item.id}>
-              <CardContent className="space-y-1 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-semibold capitalize text-foreground">{item.title}</p>
-                  <span className="text-[11px] text-muted-foreground">{formatDate(item.createdAt)}</span>
-                </div>
-                {item.body && <p className="text-sm leading-relaxed text-muted-foreground">{item.body}</p>}
-              </CardContent>
-            </Card>
-          ))
+          comments.map((comment) => <CommentCard key={comment.id} comment={comment} />)
+        )}
+      </div>
+
+      <div className="space-y-2 pt-3">
+        <SectionHeader eyebrow="Audit" title="System history" />
+        {events.length === 0 ? (
+          <EmptyState icon={History} title="No history yet" hint="Approvals, revisions, and conversions will appear here." />
+        ) : (
+          events.map((event) => <EventCard key={event.id} event={event} />)
         )}
       </div>
     </section>
+  );
+}
+
+function actorLabel(comment: WorkspaceProposal["comments"][number]) {
+  if (comment.authorAgentKey) return comment.authorAgentKey;
+  if (comment.authorUserId) return "Admin";
+  return comment.source;
+}
+
+function sourceLabel(source: string) {
+  if (source === "pwa") return "TripzOS app";
+  if (source === "mcp") return "MCP";
+  return source.replace(/_/g, " ");
+}
+
+function eventTitle(eventType: string) {
+  if (eventType === "created") return "Proposal created";
+  if (eventType === "commented") return "Comment recorded";
+  if (eventType === "approved") return "Plan approved";
+  if (eventType === "discussing") return "Revision requested";
+  if (eventType === "converted") return "Items converted";
+  if (eventType === "rejected") return "Plan rejected";
+  return eventType.replace(/_/g, " ");
+}
+
+function CommentCard({ comment }: { comment: WorkspaceProposal["comments"][number] }) {
+  return (
+    <Card>
+      <CardContent className="space-y-2 p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+              {actorLabel(comment).slice(0, 2).toUpperCase()}
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-foreground">{actorLabel(comment)}</p>
+              <p className="text-[11px] text-muted-foreground">{sourceLabel(comment.source)} · {formatDate(comment.createdAt)}</p>
+            </div>
+          </div>
+          <Badge variant={comment.authorAgentKey ? "primary" : "neutral"}>{comment.authorAgentKey ? "Agent" : "Admin"}</Badge>
+        </div>
+        <p className="text-sm leading-relaxed text-muted-foreground">{comment.body}</p>
+      </CardContent>
+    </Card>
+  );
+}
+
+function EventCard({ event }: { event: WorkspaceProposal["events"][number] }) {
+  return (
+    <Card>
+      <CardContent className="flex gap-3 p-3">
+        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-muted-foreground">
+          <History className="h-3.5 w-3.5" aria-hidden />
+        </div>
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold capitalize text-foreground">{eventTitle(event.eventType)}</p>
+            <Badge variant="neutral">{sourceLabel(event.source)}</Badge>
+            <span className="text-[11px] text-muted-foreground">{formatDate(event.createdAt)}</span>
+          </div>
+          {event.note && <p className="text-sm leading-relaxed text-muted-foreground">{event.note}</p>}
+        </div>
+      </CardContent>
+    </Card>
   );
 }
