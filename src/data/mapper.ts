@@ -20,6 +20,10 @@ import type {
   GoalPlanRow,
   GoalPlanRevisionRow,
   CoachNotificationRow,
+  WorkspaceProposalRow,
+  WorkspaceProposalItemRow,
+  WorkspaceCommentRow,
+  WorkspaceEventRow,
 } from "@/types/database";
 import type {
   Task,
@@ -43,6 +47,10 @@ import type {
   CoachNotification,
   CoachNotificationSeverity,
   CoachNotificationStatus,
+  WorkspaceProposal,
+  WorkspaceProposalItem,
+  WorkspaceComment,
+  WorkspaceEvent,
 } from "@/types/domain";
 import { formatDue, formatTime, formatEffort } from "@/lib/dateUtils";
 
@@ -244,6 +252,100 @@ export function dbProposalToUi(row: ProposalRow): Proposal {
     reason: row.reason,
     changes,
     status: row.status,
+  };
+}
+
+function jsonStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === "string" ? item : JSON.stringify(item)))
+    .filter((item) => item.trim().length > 0);
+}
+
+function jsonObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+export function dbWorkspaceItemToUi(row: WorkspaceProposalItemRow): WorkspaceProposalItem {
+  return {
+    id: row.id,
+    proposalId: row.proposal_id,
+    title: row.title,
+    description: row.description,
+    priority: dbPriorityToUi(row.priority),
+    effortMinutes: row.effort_minutes,
+    suggestedAssigneeId: row.suggested_assignee_id,
+    suggestedAgentKey: row.suggested_agent_key,
+    streamId: row.stream_id,
+    projectId: row.project_id,
+    goalId: row.goal_id,
+    tags: row.tags ?? [],
+    sortOrder: row.sort_order,
+    approvedAt: row.approved_at,
+    convertedTaskId: row.converted_task_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function dbWorkspaceCommentToUi(row: WorkspaceCommentRow): WorkspaceComment {
+  return {
+    id: row.id,
+    proposalId: row.proposal_id,
+    authorUserId: row.author_user_id,
+    authorAgentKey: row.author_agent_key,
+    body: row.body,
+    source: row.source,
+    createdAt: row.created_at,
+  };
+}
+
+export function dbWorkspaceEventToUi(row: WorkspaceEventRow): WorkspaceEvent {
+  return {
+    id: row.id,
+    proposalId: row.proposal_id,
+    eventType: row.event_type,
+    note: row.note,
+    source: row.source,
+    createdAt: row.created_at,
+  };
+}
+
+export function dbWorkspaceProposalToUi(
+  row: WorkspaceProposalRow,
+  items: WorkspaceProposalItemRow[] = [],
+  comments: WorkspaceCommentRow[] = [],
+  events: WorkspaceEventRow[] = [],
+): WorkspaceProposal {
+  return {
+    id: row.id,
+    title: row.title,
+    summary: row.summary,
+    status: row.status,
+    priority: dbPriorityToUi(row.priority),
+    sourceAgentKey: row.source_agent_key,
+    sourceChannel: row.source_channel,
+    area: row.area,
+    streamId: row.stream_id,
+    projectId: row.project_id,
+    clientName: row.client_name,
+    productName: row.product_name,
+    impact: row.impact,
+    evidence: jsonStringList(row.evidence),
+    risks: jsonStringList(row.risks),
+    planMd: row.plan_md,
+    expectedOutcome: row.expected_outcome,
+    metadata: jsonObject(row.metadata),
+    approvedAt: row.approved_at,
+    rejectedAt: row.rejected_at,
+    convertedAt: row.converted_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    items: items.map(dbWorkspaceItemToUi).sort((a, b) => a.sortOrder - b.sortOrder),
+    comments: comments.map(dbWorkspaceCommentToUi),
+    events: events.map(dbWorkspaceEventToUi),
   };
 }
 

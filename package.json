@@ -15,6 +15,7 @@
     "openclaw:bootstrap": "bash scripts/openclaw/bootstrap.sh",
     "openclaw:start": "bash scripts/openclaw/start-brain.sh",
     "openclaw:register": "bash scripts/openclaw/register-mcp.sh",
+    "openclaw:setup-agents": "bash scripts/openclaw/setup-agents.sh",
     "openclaw:verify": "bash scripts/openclaw/verify-brain.sh",
     "openclaw:update": "bash scripts/openclaw/update.sh"
   },

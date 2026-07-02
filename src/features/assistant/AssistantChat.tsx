@@ -22,12 +22,15 @@ import { useKeyboardInset } from "@/features/assistant/useKeyboardInset";
 import { Thread } from "@/features/assistant/Thread";
 import { BrainToolUIs } from "@/features/assistant/tools";
 
-// v2: messages now carry draft tool-call parts instead of a `data-drafts` part.
-// Bumped key so older persisted history (v1) is ignored rather than mis-parsed.
-const CHAT_STORAGE_KEY = "orbit.brain.chat.v2";
+// v3: agent chats are separate from the generic Brain conversation.
+const CHAT_STORAGE_KEY = "orbit.brain.chat.v3";
 
-function chatStorageKey(userId?: string | null) {
-  return userId ? `${CHAT_STORAGE_KEY}.${userId}` : `${CHAT_STORAGE_KEY}.anonymous`;
+function chatStorageKey(userId?: string | null, reference?: ReturnType<typeof useUiStore.getState>["assistantReference"]) {
+  const userPart = userId || "anonymous";
+  const refPart = reference?.kind === "person" && reference.agentKey
+    ? `agent.${reference.agentKey}`
+    : "brain";
+  return `${CHAT_STORAGE_KEY}.${userPart}.${refPart}`;
 }
 
 function textOnlyMessage(message: OrbitChatMessage): OrbitChatMessage {
@@ -77,7 +80,8 @@ export function AssistantChat() {
   const context = useBrainContext();
   const contextRef = useRef(context);
   contextRef.current = context;
-  const storageKey = chatStorageKey(user?.id);
+  const storageKey = chatStorageKey(user?.id, reference);
+  const previousStorageKey = useRef(storageKey);
   const initialMessages = useMemo(() => readStoredChatMessages(storageKey), [storageKey]);
 
   const transport = useMemo(
@@ -116,6 +120,13 @@ export function AssistantChat() {
     persistChatMessages(storageKey, chat.messages);
   }, [chat.messages, storageKey]);
 
+  useEffect(() => {
+    if (previousStorageKey.current === storageKey) return;
+    previousStorageKey.current = storageKey;
+    chat.setMessages(readStoredChatMessages(storageKey));
+    chat.clearError?.();
+  }, [chat, storageKey]);
+
   function clearChat() {
     chat.setMessages([]);
     window.localStorage.removeItem(storageKey);
@@ -135,7 +146,9 @@ export function AssistantChat() {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-orbit-primary" aria-hidden />
-              <h2 className="text-base font-semibold text-foreground">TripzOS Brain</h2>
+              <h2 className="text-base font-semibold text-foreground">
+                {reference?.kind === "person" && reference.agentKey ? reference.name : "TripzOS Brain"}
+              </h2>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
               <Badge variant={taskContextLoaded ? "success" : "warning"} className="text-[10px]">

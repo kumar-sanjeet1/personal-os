@@ -6,6 +6,7 @@
 export type NavId =
   | "home"
   | "work"
+  | "workspace"
   | "personal"
   | "goals"
   | "backlog"
@@ -77,6 +78,81 @@ export type CoachNotification = {
   expiresAt: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+export type WorkspaceProposalStatus =
+  | "needs_review"
+  | "discussing"
+  | "approved"
+  | "rejected"
+  | "converted";
+
+export type WorkspaceProposalItem = {
+  id: string;
+  proposalId: string;
+  title: string;
+  description: string | null;
+  priority: TaskPriority;
+  effortMinutes: number | null;
+  suggestedAssigneeId: string | null;
+  suggestedAgentKey: string | null;
+  streamId: string | null;
+  projectId: string | null;
+  goalId: string | null;
+  tags: string[];
+  sortOrder: number;
+  approvedAt: string | null;
+  convertedTaskId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type WorkspaceComment = {
+  id: string;
+  proposalId: string;
+  authorUserId: string | null;
+  authorAgentKey: string | null;
+  body: string;
+  source: string;
+  createdAt: string;
+};
+
+export type WorkspaceEvent = {
+  id: string;
+  proposalId: string;
+  eventType: string;
+  note: string | null;
+  source: string;
+  createdAt: string;
+};
+
+export type WorkspaceProposal = {
+  id: string;
+  title: string;
+  summary: string;
+  status: WorkspaceProposalStatus;
+  priority: TaskPriority;
+  sourceAgentKey: string | null;
+  sourceChannel: string;
+  area: string;
+  streamId: string | null;
+  projectId: string | null;
+  clientName: string | null;
+  productName: string | null;
+  impact: string | null;
+  evidence: string[];
+  risks: string[];
+  planMd: string | null;
+  expectedOutcome: string | null;
+  metadata: Record<string, unknown>;
+  approvedAt: string | null;
+  rejectedAt: string | null;
+  convertedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  items: WorkspaceProposalItem[];
+  comments: WorkspaceComment[];
+  events: WorkspaceEvent[];
 };
 
 export type ProposalChange =

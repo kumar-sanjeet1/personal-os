@@ -4,6 +4,7 @@ create extension if not exists pgcrypto;
 create type task_status as enum ('todo', 'in_progress', 'done', 'blocked', 'skipped');
 create type source_channel as enum ('pwa', 'pwa_chat', 'mcp', 'external_api', 'import', 'system');
 create type proposal_status as enum ('pending', 'approved', 'rejected');
+create type workspace_proposal_status as enum ('needs_review', 'discussing', 'approved', 'rejected', 'converted');
 
 create table areas (
   id uuid primary key default gen_random_uuid(),
@@ -196,6 +197,77 @@ create table coach_notifications (
   unique (owner_id, fingerprint)
 );
 
+create table workspace_proposals (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id),
+  title text not null,
+  summary text not null default '',
+  status workspace_proposal_status not null default 'needs_review',
+  priority text not null default 'medium',
+  source_agent_key text,
+  source_channel source_channel not null default 'mcp',
+  area text not null default 'work',
+  stream_id uuid references streams(id),
+  project_id uuid references projects(id),
+  client_name text,
+  product_name text,
+  impact text,
+  evidence jsonb not null default '[]',
+  risks jsonb not null default '[]',
+  plan_md text,
+  expected_outcome text,
+  metadata jsonb not null default '{}',
+  approved_at timestamptz,
+  rejected_at timestamptz,
+  converted_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table workspace_proposal_items (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id),
+  proposal_id uuid not null references workspace_proposals(id) on delete cascade,
+  title text not null,
+  description text,
+  priority text not null default 'medium',
+  effort_minutes integer,
+  suggested_assignee_id uuid references people(id),
+  suggested_agent_key text,
+  stream_id uuid references streams(id),
+  project_id uuid references projects(id),
+  goal_id uuid references goals(id),
+  tags text[] not null default '{}',
+  sort_order integer not null default 0,
+  approved_at timestamptz,
+  converted_task_id uuid references tasks(id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table workspace_comments (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id),
+  proposal_id uuid not null references workspace_proposals(id) on delete cascade,
+  author_user_id uuid references auth.users(id),
+  author_agent_key text,
+  body text not null,
+  source source_channel not null default 'pwa',
+  created_at timestamptz not null default now()
+);
+
+create table workspace_events (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id),
+  proposal_id uuid not null references workspace_proposals(id) on delete cascade,
+  event_type text not null,
+  note text,
+  before_value jsonb,
+  after_value jsonb,
+  source source_channel not null default 'system',
+  created_at timestamptz not null default now()
+);
+
 alter table areas enable row level security;
 alter table streams enable row level security;
 alter table people enable row level security;
@@ -211,6 +283,10 @@ alter table task_events enable row level security;
 alter table reviews enable row level security;
 alter table brain_proposals enable row level security;
 alter table coach_notifications enable row level security;
+alter table workspace_proposals enable row level security;
+alter table workspace_proposal_items enable row level security;
+alter table workspace_comments enable row level security;
+alter table workspace_events enable row level security;
 
 do $$
 declare
@@ -219,7 +295,8 @@ begin
   foreach table_name in array array[
     'areas', 'streams', 'people', 'projects', 'goals', 'milestones', 'tasks',
     'habits', 'habit_logs', 'notes', 'decisions', 'task_events', 'reviews', 'brain_proposals',
-    'coach_notifications'
+    'coach_notifications', 'workspace_proposals', 'workspace_proposal_items',
+    'workspace_comments', 'workspace_events'
   ]
   loop
     execute format(
@@ -236,3 +313,8 @@ create index decisions_embedding_idx on decisions using hnsw (embedding vector_c
 create index task_events_task_created_idx on task_events (task_id, created_at desc);
 create index coach_notifications_owner_status_idx on coach_notifications (owner_id, status, created_at desc);
 create index coach_notifications_due_idx on coach_notifications (owner_id, due_at) where due_at is not null;
+create index workspace_proposals_owner_status_idx on workspace_proposals (owner_id, status, updated_at desc);
+create index workspace_proposals_source_agent_idx on workspace_proposals (owner_id, source_agent_key, updated_at desc) where source_agent_key is not null;
+create index workspace_items_proposal_idx on workspace_proposal_items (proposal_id, sort_order, created_at);
+create index workspace_comments_proposal_idx on workspace_comments (proposal_id, created_at);
+create index workspace_events_proposal_idx on workspace_events (proposal_id, created_at);

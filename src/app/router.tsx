@@ -29,6 +29,12 @@ const ReviewsPage = lazy(() =>
   import("@/features/reviews/ReviewsPage").then((m) => ({ default: m.ReviewsPage })),
 );
 const BrainPage = lazy(() => import("@/features/brain/BrainPage").then((m) => ({ default: m.BrainPage })));
+const WorkspacePage = lazy(() =>
+  import("@/features/workspace/WorkspacePage").then((m) => ({ default: m.WorkspacePage })),
+);
+const WorkspaceDetail = lazy(() =>
+  import("@/features/workspace/WorkspaceDetail").then((m) => ({ default: m.WorkspaceDetail })),
+);
 
 function lazyPage(node: ReactNode): ReactNode {
   return <Suspense fallback={<TaskListSkeleton count={5} />}>{node}</Suspense>;
@@ -50,6 +56,8 @@ export const router = createBrowserRouter([
       { path: "work", element: lazyPage(<WorkPage />) },
       { path: "work/:streamId", element: lazyPage(<StreamDetail area="work" />) },
       { path: "work/:streamId/:projectId", element: lazyPage(<ProjectDetail area="work" />) },
+      { path: "workspace", element: lazyPage(<OwnerOnlyRoute><WorkspacePage /></OwnerOnlyRoute>) },
+      { path: "workspace/:proposalId", element: lazyPage(<OwnerOnlyRoute><WorkspaceDetail /></OwnerOnlyRoute>) },
       { path: "personal", element: lazyPage(<OwnerOnlyRoute><PersonalPage /></OwnerOnlyRoute>) },
       { path: "personal/:streamId", element: lazyPage(<OwnerOnlyRoute><StreamDetail area="personal" /></OwnerOnlyRoute>) },
       { path: "personal/:streamId/:projectId", element: lazyPage(<OwnerOnlyRoute><ProjectDetail area="personal" /></OwnerOnlyRoute>) },

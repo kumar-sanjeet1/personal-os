@@ -12,6 +12,7 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export type TaskStatusDB = "todo" | "in_progress" | "done" | "blocked" | "skipped";
 export type SourceChannel = "pwa" | "pwa_chat" | "mcp" | "external_api" | "import" | "system";
 export type ProposalStatusDB = "pending" | "approved" | "rejected";
+export type WorkspaceProposalStatusDB = "needs_review" | "discussing" | "approved" | "rejected" | "converted";
 
 export interface Database {
   public: {
@@ -124,6 +125,30 @@ export interface Database {
         Update: { id?: string; owner_id?: string; title?: string; reason?: string; changes?: Json; status?: ProposalStatusDB; source?: SourceChannel; decided_at?: string | null; created_at?: string };
         Relationships: [];
       };
+      workspace_proposals: {
+        Row: { id: string; owner_id: string; title: string; summary: string; status: WorkspaceProposalStatusDB; priority: string; source_agent_key: string | null; source_channel: SourceChannel; area: string; stream_id: string | null; project_id: string | null; client_name: string | null; product_name: string | null; impact: string | null; evidence: Json; risks: Json; plan_md: string | null; expected_outcome: string | null; metadata: Json; approved_at: string | null; rejected_at: string | null; converted_at: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; title: string; summary?: string; status?: WorkspaceProposalStatusDB; priority?: string; source_agent_key?: string | null; source_channel?: SourceChannel; area?: string; stream_id?: string | null; project_id?: string | null; client_name?: string | null; product_name?: string | null; impact?: string | null; evidence?: Json; risks?: Json; plan_md?: string | null; expected_outcome?: string | null; metadata?: Json; approved_at?: string | null; rejected_at?: string | null; converted_at?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; title?: string; summary?: string; status?: WorkspaceProposalStatusDB; priority?: string; source_agent_key?: string | null; source_channel?: SourceChannel; area?: string; stream_id?: string | null; project_id?: string | null; client_name?: string | null; product_name?: string | null; impact?: string | null; evidence?: Json; risks?: Json; plan_md?: string | null; expected_outcome?: string | null; metadata?: Json; approved_at?: string | null; rejected_at?: string | null; converted_at?: string | null; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
+      workspace_proposal_items: {
+        Row: { id: string; owner_id: string; proposal_id: string; title: string; description: string | null; priority: string; effort_minutes: number | null; suggested_assignee_id: string | null; suggested_agent_key: string | null; stream_id: string | null; project_id: string | null; goal_id: string | null; tags: string[]; sort_order: number; approved_at: string | null; converted_task_id: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; proposal_id: string; title: string; description?: string | null; priority?: string; effort_minutes?: number | null; suggested_assignee_id?: string | null; suggested_agent_key?: string | null; stream_id?: string | null; project_id?: string | null; goal_id?: string | null; tags?: string[]; sort_order?: number; approved_at?: string | null; converted_task_id?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; proposal_id?: string; title?: string; description?: string | null; priority?: string; effort_minutes?: number | null; suggested_assignee_id?: string | null; suggested_agent_key?: string | null; stream_id?: string | null; project_id?: string | null; goal_id?: string | null; tags?: string[]; sort_order?: number; approved_at?: string | null; converted_task_id?: string | null; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
+      workspace_comments: {
+        Row: { id: string; owner_id: string; proposal_id: string; author_user_id: string | null; author_agent_key: string | null; body: string; source: SourceChannel; created_at: string };
+        Insert: { id?: string; owner_id: string; proposal_id: string; author_user_id?: string | null; author_agent_key?: string | null; body: string; source?: SourceChannel; created_at?: string };
+        Update: { id?: string; owner_id?: string; proposal_id?: string; author_user_id?: string | null; author_agent_key?: string | null; body?: string; source?: SourceChannel; created_at?: string };
+        Relationships: [];
+      };
+      workspace_events: {
+        Row: { id: string; owner_id: string; proposal_id: string; event_type: string; note: string | null; before_value: Json | null; after_value: Json | null; source: SourceChannel; created_at: string };
+        Insert: { id?: string; owner_id: string; proposal_id: string; event_type: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; created_at?: string };
+        Update: { id?: string; owner_id?: string; proposal_id?: string; event_type?: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; created_at?: string };
+        Relationships: [];
+      };
       coach_notifications: {
         Row: { id: string; owner_id: string; kind: string; title: string; body: string | null; severity: string; status: string; area: string | null; entity_type: string | null; entity_id: string | null; action_url: string | null; fingerprint: string; metadata: Json; due_at: string | null; expires_at: string | null; created_at: string; updated_at: string };
         Insert: { id?: string; owner_id: string; kind: string; title: string; body?: string | null; severity?: string; status?: string; area?: string | null; entity_type?: string | null; entity_id?: string | null; action_url?: string | null; fingerprint: string; metadata?: Json; due_at?: string | null; expires_at?: string | null; created_at?: string; updated_at?: string };
@@ -167,6 +192,7 @@ export interface Database {
       task_status: TaskStatusDB;
       source_channel: SourceChannel;
       proposal_status: ProposalStatusDB;
+      workspace_proposal_status: WorkspaceProposalStatusDB;
     };
     CompositeTypes: Record<string, never>;
   };
@@ -187,6 +213,14 @@ export type PersonRow = Database["public"]["Tables"]["people"]["Row"];
 export type NoteRow = Database["public"]["Tables"]["notes"]["Row"];
 export type ReviewRow = Database["public"]["Tables"]["reviews"]["Row"];
 export type ProposalRow = Database["public"]["Tables"]["brain_proposals"]["Row"];
+export type WorkspaceProposalRow = Database["public"]["Tables"]["workspace_proposals"]["Row"];
+export type WorkspaceProposalInsert = Database["public"]["Tables"]["workspace_proposals"]["Insert"];
+export type WorkspaceProposalUpdate = Database["public"]["Tables"]["workspace_proposals"]["Update"];
+export type WorkspaceProposalItemRow = Database["public"]["Tables"]["workspace_proposal_items"]["Row"];
+export type WorkspaceProposalItemInsert = Database["public"]["Tables"]["workspace_proposal_items"]["Insert"];
+export type WorkspaceProposalItemUpdate = Database["public"]["Tables"]["workspace_proposal_items"]["Update"];
+export type WorkspaceCommentRow = Database["public"]["Tables"]["workspace_comments"]["Row"];
+export type WorkspaceEventRow = Database["public"]["Tables"]["workspace_events"]["Row"];
 export type CoachNotificationRow = Database["public"]["Tables"]["coach_notifications"]["Row"];
 export type CoachNotificationInsert = Database["public"]["Tables"]["coach_notifications"]["Insert"];
 export type AreaRow = Database["public"]["Tables"]["areas"]["Row"];

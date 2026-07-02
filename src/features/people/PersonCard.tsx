@@ -33,6 +33,7 @@ export function PersonCard({ person, tasks }: { person: Person; tasks: Task[] })
       kind: "person",
       id: person.id,
       name: person.name,
+      agentKey: person.agentKey,
       area: "work",
     });
   }

@@ -26,6 +26,10 @@ const TABLE_KEYS: Record<string, QueryKey[]> = {
   notes: [["notes"]],
   reviews: [["reviews"]],
   brain_proposals: [["brain_proposals"]],
+  workspace_proposals: [["workspace_proposals"]],
+  workspace_proposal_items: [["workspace_proposals"], ["tasks"]],
+  workspace_comments: [["workspace_proposals"]],
+  workspace_events: [["workspace_proposals"]],
   coach_notifications: [["coach_notifications"]],
 };
 

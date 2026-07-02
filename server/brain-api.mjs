@@ -1,9 +1,13 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createUIMessageStream, pipeUIMessageStreamToResponse, streamText, tool, jsonSchema } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createClient } from "@supabase/supabase-js";
+
+const execFileAsync = promisify(execFile);
 
 const port = Number(process.env.BRAIN_PORT || 8787);
 const host = process.env.BRAIN_HOST || "127.0.0.1";
@@ -12,9 +16,21 @@ const BRAIN_ALLOWED_ORIGIN = process.env.BRAIN_ALLOWED_ORIGIN || "http://localho
 const BRAIN_ALLOWED_ORIGINS = new Set(BRAIN_ALLOWED_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean));
 const MAX_BODY_BYTES = Number(process.env.BRAIN_MAX_BODY_BYTES || 1_048_576);
 const now = () => new Date().toISOString();
+const OPENCLAW_CLI = process.env.OPENCLAW_CLI || "openclaw";
+const OPENCLAW_AGENT_TIMEOUT_MS = Number(process.env.OPENCLAW_AGENT_TIMEOUT_MS || 600_000);
+const OPENCLAW_AGENT_MAP = parseAgentMap(process.env.OPENCLAW_AGENT_MAP || "");
 
 if (!["127.0.0.1", "::1", "localhost"].includes(host) && !BRAIN_TOKEN) {
   throw new Error("BRAIN_TOKEN is required when BRAIN_HOST is reachable beyond localhost.");
+}
+
+function parseAgentMap(raw) {
+  const map = new Map();
+  for (const part of String(raw || "").split(",")) {
+    const [tripzosKey, openclawId] = part.split(":").map((value) => value?.trim()).filter(Boolean);
+    if (tripzosKey && openclawId) map.set(tripzosKey, openclawId);
+  }
+  return map;
 }
 
 // Replace this in-memory repository with the Supabase queries documented in
@@ -80,6 +96,10 @@ const store = {
     },
   ],
   proposals: [],
+  workspace_proposals: [],
+  workspace_items: [],
+  workspace_comments: [],
+  workspace_events: [],
 };
 
 // ---------------------------------------------------------------------------
@@ -316,6 +336,134 @@ function memoryRepo() {
       if (!agent) throw new Error(`Agent not found: ${agentKey}`);
       Object.assign(agent, { status: status || "idle", notes: note ? [agent.notes, note].filter(Boolean).join("\n\n") : agent.notes, last_seen_at: now() });
       return agent;
+    },
+    async workspaceCreateProposal(input = {}, source = "mcp") {
+      const id = randomUUID();
+      const proposal = {
+        id,
+        owner_id: "owner",
+        title: input.title || "Untitled workspace proposal",
+        summary: input.summary || "",
+        status: "needs_review",
+        priority: String(input.priority || "medium").toLowerCase(),
+        source_agent_key: input.source_agent_key || input.sourceAgentKey || null,
+        source_channel: safeSource(source),
+        area: input.area || "work",
+        stream_id: input.stream_id || input.streamId || null,
+        project_id: input.project_id || input.projectId || null,
+        client_name: input.client_name || input.clientName || null,
+        product_name: input.product_name || input.productName || null,
+        impact: input.impact || null,
+        evidence: input.evidence || [],
+        risks: input.risks || [],
+        plan_md: input.plan_md || input.planMd || null,
+        expected_outcome: input.expected_outcome || input.expectedOutcome || null,
+        metadata: input.metadata || {},
+        created_at: now(),
+        updated_at: now(),
+      };
+      store.workspace_proposals.unshift(proposal);
+      for (const [index, item] of (input.items || []).entries()) {
+        store.workspace_items.push({
+          id: randomUUID(),
+          owner_id: "owner",
+          proposal_id: id,
+          title: item.title,
+          description: item.description || null,
+          priority: String(item.priority || proposal.priority).toLowerCase(),
+          effort_minutes: item.effort_minutes ?? item.effortMinutes ?? null,
+          suggested_assignee_id: item.suggested_assignee_id || item.suggestedAssigneeId || null,
+          suggested_agent_key: item.suggested_agent_key || item.suggestedAgentKey || null,
+          stream_id: item.stream_id || item.streamId || proposal.stream_id,
+          project_id: item.project_id || item.projectId || proposal.project_id,
+          goal_id: item.goal_id || item.goalId || null,
+          tags: item.tags || [],
+          sort_order: index,
+          converted_task_id: null,
+          created_at: now(),
+          updated_at: now(),
+        });
+      }
+      store.workspace_events.push({ id: randomUUID(), owner_id: "owner", proposal_id: id, event_type: "created", note: "Workspace proposal created", source: safeSource(source), created_at: now() });
+      return this.workspaceGetProposal(id);
+    },
+    async workspaceGetProposals(status) {
+      const proposals = status ? store.workspace_proposals.filter((p) => p.status === status) : store.workspace_proposals;
+      return proposals.map((p) => ({
+        ...p,
+        items: store.workspace_items.filter((i) => i.proposal_id === p.id),
+        comments: store.workspace_comments.filter((c) => c.proposal_id === p.id),
+        events: store.workspace_events.filter((e) => e.proposal_id === p.id),
+      }));
+    },
+    async workspaceGetProposal(id) {
+      const proposal = store.workspace_proposals.find((p) => p.id === id);
+      if (!proposal) return null;
+      return {
+        ...proposal,
+        items: store.workspace_items.filter((i) => i.proposal_id === id),
+        comments: store.workspace_comments.filter((c) => c.proposal_id === id),
+        events: store.workspace_events.filter((e) => e.proposal_id === id),
+      };
+    },
+    async workspaceAddComment(id, body, authorAgentKey, source = "mcp") {
+      const proposal = store.workspace_proposals.find((p) => p.id === id);
+      if (!proposal) return null;
+      store.workspace_comments.push({ id: randomUUID(), owner_id: "owner", proposal_id: id, body, author_agent_key: authorAgentKey || null, source: safeSource(source), created_at: now() });
+      proposal.updated_at = now();
+      return this.workspaceGetProposal(id);
+    },
+    async workspaceUpdateProposal(id, changes = {}, source = "mcp") {
+      const proposal = store.workspace_proposals.find((p) => p.id === id);
+      if (!proposal) return null;
+      Object.assign(proposal, changes, { updated_at: now() });
+      if (Array.isArray(changes.items) && changes.items.length) {
+        const offset = store.workspace_items.filter((item) => item.proposal_id === id).length;
+        for (const [index, item] of changes.items.entries()) {
+          store.workspace_items.push({
+            id: randomUUID(),
+            owner_id: "owner",
+            proposal_id: id,
+            title: item.title,
+            description: item.description || null,
+            priority: String(item.priority || proposal.priority || "medium").toLowerCase(),
+            effort_minutes: item.effort_minutes ?? item.effortMinutes ?? null,
+            suggested_assignee_id: item.suggested_assignee_id || item.suggestedAssigneeId || null,
+            suggested_agent_key: item.suggested_agent_key || item.suggestedAgentKey || null,
+            stream_id: item.stream_id || item.streamId || proposal.stream_id,
+            project_id: item.project_id || item.projectId || proposal.project_id,
+            goal_id: item.goal_id || item.goalId || null,
+            tags: item.tags || [],
+            sort_order: offset + index,
+            converted_task_id: null,
+            created_at: now(),
+            updated_at: now(),
+          });
+        }
+      }
+      store.workspace_events.push({ id: randomUUID(), owner_id: "owner", proposal_id: id, event_type: "updated", note: "Workspace proposal updated", source: safeSource(source), created_at: now() });
+      return this.workspaceGetProposal(id);
+    },
+    async workspaceSetStatus(id, status, note, source = "mcp") {
+      return this.workspaceUpdateProposal(id, { status }, source).then((proposal) => {
+        if (proposal) store.workspace_events.push({ id: randomUUID(), owner_id: "owner", proposal_id: id, event_type: status, note: note || null, source: safeSource(source), created_at: now() });
+        return proposal;
+      });
+    },
+    async workspaceConvertItems(id, itemIds = [], source = "mcp") {
+      const proposal = store.workspace_proposals.find((p) => p.id === id);
+      if (!proposal) return null;
+      const items = store.workspace_items.filter((item) => item.proposal_id === id && itemIds.includes(item.id) && !item.converted_task_id);
+      const tasks = items.map((item) => {
+        const task = createTask({ title: item.title, description: item.description, priority: item.priority, stream_id: item.stream_id, project_id: item.project_id, goal_id: item.goal_id, note: `Created from workspace proposal: ${proposal.title}` }, source);
+        item.converted_task_id = task.id;
+        item.approved_at = now();
+        return task;
+      });
+      proposal.status = "converted";
+      proposal.converted_at = now();
+      proposal.updated_at = now();
+      return { proposal: await this.workspaceGetProposal(id), tasks };
     },
     async deleteTask(id) {
       const idx = store.tasks.findIndex((t) => t.id === id);
@@ -947,6 +1095,245 @@ function supabaseRepo() {
     return { ...normalizePersonRow(data), status: nextStatus, last_seen_at: new Date().toISOString() };
   }
 
+  async function workspaceEvent(ownerId, proposalId, eventType, note, source, after = null) {
+    const { error } = await supabase.from("workspace_events").insert({
+      owner_id: ownerId,
+      proposal_id: proposalId,
+      event_type: eventType,
+      note: note ?? null,
+      after_value: after,
+      source: safeSource(source),
+    });
+    if (error) {
+      if (STRICT_AUDIT) throw new Error(`Workspace event failed: ${error.message}`);
+      console.error("workspace_events insert failed (non-fatal):", error.message);
+    }
+  }
+
+  async function workspaceGetProposal(id) {
+    const ownerId = await getOwnerId();
+    const { data: proposal, error } = await supabase
+      .from("workspace_proposals")
+      .select("*")
+      .eq("id", id)
+      .eq("owner_id", ownerId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!proposal) return null;
+    const [items, comments, events] = await Promise.all([
+      supabase.from("workspace_proposal_items").select("*").eq("proposal_id", id).eq("owner_id", ownerId).order("sort_order", { ascending: true }),
+      supabase.from("workspace_comments").select("*").eq("proposal_id", id).eq("owner_id", ownerId).order("created_at", { ascending: true }),
+      supabase.from("workspace_events").select("*").eq("proposal_id", id).eq("owner_id", ownerId).order("created_at", { ascending: true }),
+    ]);
+    if (items.error) throw new Error(items.error.message);
+    if (comments.error) throw new Error(comments.error.message);
+    if (events.error) throw new Error(events.error.message);
+    return { ...proposal, items: items.data || [], comments: comments.data || [], events: events.data || [] };
+  }
+
+  async function workspaceGetProposals(status) {
+    const ownerId = await getOwnerId();
+    let query = supabase
+      .from("workspace_proposals")
+      .select("*")
+      .eq("owner_id", ownerId)
+      .order("updated_at", { ascending: false })
+      .limit(100);
+    if (status) query = query.eq("status", status);
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return Promise.all((data || []).map((proposal) => workspaceGetProposal(proposal.id)));
+  }
+
+  function workspacePriority(value) {
+    const lower = String(value || "medium").toLowerCase();
+    return lower === "high" || lower === "low" ? lower : "medium";
+  }
+
+  async function workspaceCreateProposal(input = {}, source = "mcp") {
+    const ownerId = await getOwnerId();
+    const { data, error } = await supabase
+      .from("workspace_proposals")
+      .insert({
+        owner_id: ownerId,
+        title: input.title || "Untitled workspace proposal",
+        summary: input.summary || "",
+        status: "needs_review",
+        priority: workspacePriority(input.priority),
+        source_agent_key: input.source_agent_key || input.sourceAgentKey || null,
+        source_channel: safeSource(input.source_channel || input.sourceChannel || source),
+        area: input.area || "work",
+        stream_id: input.stream_id || input.streamId || null,
+        project_id: input.project_id || input.projectId || null,
+        client_name: input.client_name || input.clientName || null,
+        product_name: input.product_name || input.productName || null,
+        impact: input.impact || null,
+        evidence: Array.isArray(input.evidence) ? input.evidence : [],
+        risks: Array.isArray(input.risks) ? input.risks : [],
+        plan_md: input.plan_md || input.planMd || null,
+        expected_outcome: input.expected_outcome || input.expectedOutcome || null,
+        metadata: input.metadata && typeof input.metadata === "object" ? input.metadata : {},
+      })
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    const items = Array.isArray(input.items) ? input.items : [];
+    if (items.length) {
+      const { error: itemError } = await supabase.from("workspace_proposal_items").insert(items.map((item, index) => ({
+        owner_id: ownerId,
+        proposal_id: data.id,
+        title: item.title,
+        description: item.description || null,
+        priority: workspacePriority(item.priority || input.priority),
+        effort_minutes: item.effort_minutes ?? item.effortMinutes ?? null,
+        suggested_assignee_id: item.suggested_assignee_id || item.suggestedAssigneeId || null,
+        suggested_agent_key: item.suggested_agent_key || item.suggestedAgentKey || null,
+        stream_id: item.stream_id || item.streamId || data.stream_id,
+        project_id: item.project_id || item.projectId || data.project_id,
+        goal_id: item.goal_id || item.goalId || null,
+        tags: Array.isArray(item.tags) ? item.tags : [],
+        sort_order: item.sort_order ?? item.sortOrder ?? index,
+      })));
+      if (itemError) throw new Error(itemError.message);
+    }
+    await workspaceEvent(ownerId, data.id, "created", "Workspace proposal created", source);
+    return workspaceGetProposal(data.id);
+  }
+
+  async function workspaceAddComment(id, body, authorAgentKey, source = "mcp") {
+    const ownerId = await getOwnerId();
+    const { error } = await supabase.from("workspace_comments").insert({
+      owner_id: ownerId,
+      proposal_id: id,
+      author_agent_key: authorAgentKey || null,
+      body: String(body || "").trim(),
+      source: safeSource(source),
+    });
+    if (error) throw new Error(error.message);
+    await supabase.from("workspace_proposals").update({ updated_at: new Date().toISOString() }).eq("id", id).eq("owner_id", ownerId);
+    await workspaceEvent(ownerId, id, "commented", body, source);
+    return workspaceGetProposal(id);
+  }
+
+  async function workspaceUpdateProposal(id, changes = {}, source = "mcp") {
+    const ownerId = await getOwnerId();
+    const current = await workspaceGetProposal(id);
+    if (!current) return null;
+    const patch = { updated_at: new Date().toISOString() };
+    for (const [from, to] of [
+      ["title", "title"], ["summary", "summary"], ["status", "status"], ["priority", "priority"],
+      ["source_agent_key", "source_agent_key"], ["sourceAgentKey", "source_agent_key"],
+      ["area", "area"], ["stream_id", "stream_id"], ["streamId", "stream_id"],
+      ["project_id", "project_id"], ["projectId", "project_id"],
+      ["client_name", "client_name"], ["clientName", "client_name"],
+      ["product_name", "product_name"], ["productName", "product_name"],
+      ["impact", "impact"], ["evidence", "evidence"], ["risks", "risks"],
+      ["plan_md", "plan_md"], ["planMd", "plan_md"],
+      ["expected_outcome", "expected_outcome"], ["expectedOutcome", "expected_outcome"],
+      ["metadata", "metadata"],
+    ]) {
+      if (changes[from] !== undefined) patch[to] = from === "priority" ? workspacePriority(changes[from]) : changes[from];
+    }
+    const { error } = await supabase.from("workspace_proposals").update(patch).eq("id", id).eq("owner_id", ownerId);
+    if (error) throw new Error(error.message);
+    if (Array.isArray(changes.items) && changes.items.length) {
+      const { count, error: countError } = await supabase
+        .from("workspace_proposal_items")
+        .select("id", { count: "exact", head: true })
+        .eq("proposal_id", id)
+        .eq("owner_id", ownerId);
+      if (countError) throw new Error(countError.message);
+      const offset = count || 0;
+      const { error: itemError } = await supabase.from("workspace_proposal_items").insert(changes.items.map((item, index) => ({
+        owner_id: ownerId,
+        proposal_id: id,
+        title: item.title,
+        description: item.description || null,
+        priority: workspacePriority(item.priority || patch.priority),
+        effort_minutes: item.effort_minutes ?? item.effortMinutes ?? null,
+        suggested_assignee_id: item.suggested_assignee_id || item.suggestedAssigneeId || null,
+        suggested_agent_key: item.suggested_agent_key || item.suggestedAgentKey || null,
+        stream_id: item.stream_id || item.streamId || patch.stream_id || current.stream_id || null,
+        project_id: item.project_id || item.projectId || patch.project_id || current.project_id || null,
+        goal_id: item.goal_id || item.goalId || null,
+        tags: Array.isArray(item.tags) ? item.tags : [],
+        sort_order: offset + index,
+      })));
+      if (itemError) throw new Error(itemError.message);
+    }
+    await workspaceEvent(ownerId, id, "updated", changes.note || "Workspace proposal updated", source, patch);
+    return workspaceGetProposal(id);
+  }
+
+  async function workspaceSetStatus(id, status, note, source = "mcp") {
+    const valid = ["needs_review", "discussing", "approved", "rejected", "converted"];
+    if (!valid.includes(status)) throw new Error(`Invalid workspace status "${status}".`);
+    const ownerId = await getOwnerId();
+    const patch = { status, updated_at: new Date().toISOString() };
+    if (status === "approved") patch.approved_at = patch.updated_at;
+    if (status === "rejected") patch.rejected_at = patch.updated_at;
+    if (status === "converted") patch.converted_at = patch.updated_at;
+    const { error } = await supabase.from("workspace_proposals").update(patch).eq("id", id).eq("owner_id", ownerId);
+    if (error) throw new Error(error.message);
+    await workspaceEvent(ownerId, id, status, note || `Status changed to ${status}`, source);
+    return workspaceGetProposal(id);
+  }
+
+  async function resolveWorkspaceAssignee(ownerId, item) {
+    if (item.suggested_assignee_id) return item.suggested_assignee_id;
+    if (!item.suggested_agent_key) return null;
+    try {
+      const agent = await resolveAgent(item.suggested_agent_key);
+      return agent.id;
+    } catch {
+      return null;
+    }
+  }
+
+  async function workspaceConvertItems(id, itemIds = [], source = "mcp") {
+    const ownerId = await getOwnerId();
+    const proposal = await workspaceGetProposal(id);
+    if (!proposal) return null;
+    const selected = proposal.items.filter((item) => itemIds.includes(item.id) && !item.converted_task_id);
+    if (!selected.length) throw new Error("No unconverted workspace items selected.");
+    const tasks = [];
+    for (const item of selected) {
+      const assigneeId = await resolveWorkspaceAssignee(ownerId, item);
+      const { data, error } = await supabase
+        .from("tasks")
+        .insert({
+          owner_id: ownerId,
+          title: item.title,
+          description: item.description,
+          status: "todo",
+          priority: workspacePriority(item.priority),
+          due_at: null,
+          effort_minutes: item.effort_minutes,
+          stream_id: item.stream_id || proposal.stream_id,
+          project_id: item.project_id || proposal.project_id,
+          goal_id: item.goal_id,
+          assignee_id: assigneeId,
+          tags: Array.from(new Set([...(item.tags || []), "workspace-approved"])),
+          flexibility: "flexible",
+        })
+        .select(SB_TASK_SELECT)
+        .single();
+      if (error) throw new Error(error.message);
+      const task = sbRowToTask(data);
+      tasks.push(task);
+      await sbEvent(task.id, ownerId, "workspace_converted", `Created from workspace proposal: ${proposal.title}`, null, { proposal_id: id, item_id: item.id }, source);
+      const nowIso = new Date().toISOString();
+      const { error: itemError } = await supabase
+        .from("workspace_proposal_items")
+        .update({ approved_at: nowIso, converted_task_id: task.id, updated_at: nowIso })
+        .eq("id", item.id)
+        .eq("owner_id", ownerId);
+      if (itemError) throw new Error(itemError.message);
+    }
+    await workspaceSetStatus(id, "converted", `Converted ${tasks.length} item(s) into tasks.`, source);
+    return { proposal: await workspaceGetProposal(id), tasks };
+  }
+
   /** Owner-scoped HARD delete (no `deleted` status in the enum without a migration;
    *  task_events cascade via FK). Returns null if the task doesn't exist. */
   async function deleteTask(id) {
@@ -1032,6 +1419,13 @@ function supabaseRepo() {
     prepareWeeklyReview,
     getGoalPlan,
     upsertGoalPlan,
+    workspaceCreateProposal,
+    workspaceGetProposals,
+    workspaceGetProposal,
+    workspaceAddComment,
+    workspaceUpdateProposal,
+    workspaceSetStatus,
+    workspaceConvertItems,
   };
 }
 
@@ -1349,6 +1743,32 @@ const toolDefinitions = [
   ["brain_agent_complete_task", "Mark an agent task complete with a summary/artifacts note.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), summary: string("Completion summary"), artifacts: { type: "array", items: { type: "string" } } }, ["task_id", "agent_key", "summary"])],
   ["brain_agent_block_task", "Mark an agent task blocked with a reason.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), reason: string("Blocker reason") }, ["task_id", "agent_key", "reason"])],
   ["brain_agent_checkin", "Update agent availability/status without changing a task.", objectSchema({ agent_key: string("Stable agent key"), status: { type: "string", enum: ["idle", "working", "blocked", "offline"] }, note: string("Optional check-in note") }, ["agent_key", "status"])],
+  ["workspace_create_proposal", "Create an admin-reviewable Workspace proposal with an execution brief and suggested task items. Does not create tasks.", objectSchema({
+    title: string("Proposal title"),
+    summary: string("Short readable summary"),
+    priority: string("high, medium, or low"),
+    source_agent_key: string("Agent key creating the proposal"),
+    area: string("Usually work"),
+    stream_id: string("Optional stream id"),
+    project_id: string("Optional project id"),
+    client_name: string("Optional client name"),
+    product_name: string("Optional product/product area"),
+    impact: string("Expected impact"),
+    evidence: { type: "array", items: { type: "string" } },
+    risks: { type: "array", items: { type: "string" } },
+    plan_md: string("Markdown plan/brief"),
+    expected_outcome: string("Expected outcome"),
+    metadata: { type: "object" },
+    items: { type: "array", items: { type: "object" } },
+  }, ["title", "summary"])],
+  ["workspace_get_proposals", "List Workspace proposals, optionally by status.", objectSchema({ status: string("Optional: needs_review, discussing, approved, rejected, converted") })],
+  ["workspace_get_proposal", "Get one Workspace proposal with items, comments, and events.", objectSchema({ proposal_id: string("Workspace proposal id") }, ["proposal_id"])],
+  ["workspace_add_comment", "Append a discussion comment to a Workspace proposal.", objectSchema({ proposal_id: string("Workspace proposal id"), body: string("Comment body"), author_agent_key: string("Optional agent author key") }, ["proposal_id", "body"])],
+  ["workspace_update_proposal", "Revise a Workspace proposal without overwriting comments/events. `changes` can include summary, plan_md, impact, risks, evidence, items metadata fields.", objectSchema({ proposal_id: string("Workspace proposal id"), changes: { type: "object" }, note: string("Revision note") }, ["proposal_id", "changes"])],
+  ["workspace_request_revision", "Mark a Workspace proposal as discussing/revision requested.", objectSchema({ proposal_id: string("Workspace proposal id"), note: string("What should change") }, ["proposal_id", "note"])],
+  ["workspace_approve_proposal", "Approve the overall Workspace plan. This records intent only; it does not create tasks.", objectSchema({ proposal_id: string("Workspace proposal id"), note: string("Approval note") }, ["proposal_id"])],
+  ["workspace_convert_items_to_tasks", "Convert selected Workspace proposal item ids into normal TripzOS tasks and link them back to the proposal.", objectSchema({ proposal_id: string("Workspace proposal id"), item_ids: { type: "array", items: { type: "string" } } }, ["proposal_id", "item_ids"])],
+  ["workspace_reject_proposal", "Reject a Workspace proposal without creating tasks.", objectSchema({ proposal_id: string("Workspace proposal id"), note: string("Reason for rejection") }, ["proposal_id"])],
 ].map(([name, description, inputSchema]) => ({ name, description, inputSchema }));
 
 const resources = [
@@ -1448,6 +1868,27 @@ async function callTool(name, args = {}) {
     }, "mcp");
   }
   if (name === "brain_agent_checkin") return repo.agentCheckin(args.agent_key, args.status, args.note);
+  if (name === "workspace_create_proposal") return repo.workspaceCreateProposal(args, "mcp");
+  if (name === "workspace_get_proposals") return repo.workspaceGetProposals(args.status);
+  if (name === "workspace_get_proposal") {
+    const result = await repo.workspaceGetProposal(args.proposal_id);
+    if (!result) throw new Error(`workspace_get_proposal: proposal "${args.proposal_id}" not found`);
+    return result;
+  }
+  if (name === "workspace_add_comment") {
+    const result = await repo.workspaceAddComment(args.proposal_id, args.body, args.author_agent_key, "mcp");
+    if (!result) throw new Error(`workspace_add_comment: proposal "${args.proposal_id}" not found`);
+    return result;
+  }
+  if (name === "workspace_update_proposal") {
+    const result = await repo.workspaceUpdateProposal(args.proposal_id, { ...(args.changes || {}), note: args.note }, "mcp");
+    if (!result) throw new Error(`workspace_update_proposal: proposal "${args.proposal_id}" not found`);
+    return result;
+  }
+  if (name === "workspace_request_revision") return repo.workspaceSetStatus(args.proposal_id, "discussing", args.note, "mcp");
+  if (name === "workspace_approve_proposal") return repo.workspaceSetStatus(args.proposal_id, "approved", args.note, "mcp");
+  if (name === "workspace_convert_items_to_tasks") return repo.workspaceConvertItems(args.proposal_id, args.item_ids || [], "mcp");
+  if (name === "workspace_reject_proposal") return repo.workspaceSetStatus(args.proposal_id, "rejected", args.note, "mcp");
   throw new Error(`Unknown MCP tool: ${name}`);
 }
 
@@ -2000,6 +2441,120 @@ async function runOpenClawChat({ system, messages, tools, toolChoice, maxTokens 
   return message;
 }
 
+function sanitizeSessionPart(value) {
+  return String(value || "session")
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80) || "session";
+}
+
+function resolveOpenClawAgentId(agentKey) {
+  const key = sanitizeSessionPart(agentKey);
+  return OPENCLAW_AGENT_MAP.get(key) || OPENCLAW_AGENT_MAP.get("*") || "main";
+}
+
+function parseOpenClawAgentReply(stdout) {
+  const text = String(stdout || "").trim();
+  if (!text) return "";
+  try {
+    const json = JSON.parse(text);
+    return (
+      json.reply ||
+      json.message ||
+      json.text ||
+      json.output ||
+      (Array.isArray(json.result?.payloads)
+        ? json.result.payloads.map((payload) => payload?.text).filter(Boolean).join("\n\n")
+        : "") ||
+      json.result?.reply ||
+      json.result?.message ||
+      json.result?.text ||
+      text
+    );
+  } catch {
+    return text;
+  }
+}
+
+function buildAgentPrompt({ agentKey, agentName, messages, context }) {
+  const transcript = messages
+    .slice(-12)
+    .map((message) => `${message.role === "assistant" ? "Assistant" : "User"}: ${message.content}`)
+    .join("\n\n");
+
+  return `You are ${agentName || agentKey}, an OpenClaw worker connected to TripzOS.
+
+TripzOS is the source of truth for tasks, goals, streams, and people. You can use the registered orbit-brain MCP server when you need TripzOS records or need to update task progress. If you inspect the machine, use normal OpenClaw tools carefully and summarize evidence.
+
+Operating rules:
+- Act like a real specialist agent, not a generic chat bot.
+- If the user asks you to inspect files, cron, processes, logs, or deployed services on this OpenClaw machine, actually check them when tools are available.
+- If you start/update/block/complete assigned work, write progress back through Orbit MCP agent tools.
+- Do not claim you changed production state unless you actually did.
+- For risky or destructive changes, ask first.
+- Keep the reply concise and include what you checked.
+
+Agent key: ${agentKey}
+Current TripzOS actor/context:
+${JSON.stringify({
+    actor: context?.actor ?? null,
+    focusedReference: context?.focusedReference ?? null,
+    focusedTasks: context?.focusedTasks ?? [],
+    myTasks: context?.myTasks ?? [],
+    people: context?.people ?? [],
+  }, null, 2)}
+
+Conversation:
+${transcript}`;
+}
+
+async function runOpenClawAgentChat({ agentKey, agentName, messages, context }) {
+  const openclawAgentId = resolveOpenClawAgentId(agentKey);
+  const actorPart = sanitizeSessionPart(context?.actor?.userId || context?.actor?.displayName || "user");
+  const sessionPart = sanitizeSessionPart(agentKey);
+  const sessionKey = `agent:${openclawAgentId}:tripzos-${sessionPart}-${actorPart}`;
+  const prompt = buildAgentPrompt({ agentKey, agentName, messages, context });
+  const env = {
+    ...process.env,
+    PATH: [
+      process.env.PATH,
+      "/home/ubuntu/.npm-global/bin",
+      `${process.env.HOME || ""}/.npm-global/bin`,
+    ].filter(Boolean).join(":"),
+  };
+
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      OPENCLAW_CLI,
+      [
+        "agent",
+        "--agent",
+        openclawAgentId,
+        "--session-key",
+        sessionKey,
+        "--message",
+        prompt,
+        "--json",
+        "--timeout",
+        String(Math.ceil(OPENCLAW_AGENT_TIMEOUT_MS / 1000)),
+      ],
+      {
+        env,
+        timeout: OPENCLAW_AGENT_TIMEOUT_MS,
+        maxBuffer: 1024 * 1024 * 4,
+      },
+    );
+    const reply = parseOpenClawAgentReply(stdout);
+    if (reply) return { reply, openclawAgentId, stderr };
+    return { reply: "I ran the agent, but OpenClaw returned an empty reply.", openclawAgentId, stderr };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "OpenClaw agent command failed.";
+    const stderr = typeof error?.stderr === "string" ? error.stderr : "";
+    throw new Error(`OpenClaw agent '${openclawAgentId}' failed: ${message}${stderr ? `\n${stderr}` : ""}`);
+  }
+}
+
 /** Normalize PWA chat history into Anthropic message params; cap to recent turns. */
 function toAnthropicMessages(rawMessages) {
   const list = Array.isArray(rawMessages) ? rawMessages : [];
@@ -2458,15 +3013,29 @@ async function aiSdkRoute(req, res) {
     const stream = createUIMessageStream({
       originalMessages: uiMessages,
       async execute({ writer }) {
+        const agentReference = body.context?.focusedReference?.kind === "person" && body.context?.focusedReference?.agentKey
+          ? body.context.focusedReference
+          : null;
         // Drive the draft cards from the reliable forced/JSON extraction so they
         // appear on EVERY provider — including OpenClaw gateways that don't do
         // native function calling. handleAiChat returns { reply, drafts }; we
         // stream the reply text and synthesize a tool part per draft, which the
         // client's makeAssistantToolUI cards render.
-        const { reply, drafts } = await handleAiChat({
-          messages: uiMessagesToChatTurns(uiMessages),
-          context: body.context,
-        });
+        const chatTurns = uiMessagesToChatTurns(uiMessages);
+        const { reply, drafts } = agentReference
+          ? {
+              ...(await runOpenClawAgentChat({
+                agentKey: agentReference.agentKey,
+                agentName: agentReference.name,
+                messages: chatTurns,
+                context: body.context,
+              })),
+              drafts: {},
+            }
+          : await handleAiChat({
+              messages: chatTurns,
+              context: body.context,
+            });
         writer.write({ type: "start" });
         const textId = randomUUID();
         writer.write({ type: "text-start", id: textId });
@@ -2735,6 +3304,39 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/brain/brief") return aiRoute(req, res, handleBrief);
     if (req.method === "POST" && url.pathname === "/api/brain/weekly-review") return aiRoute(req, res, handleWeeklyReview);
     if (req.method === "POST" && url.pathname === "/api/brain/reschedule") return aiRoute(req, res, handleReschedule);
+    if (req.method === "GET" && url.pathname === "/api/workspace/proposals") {
+      return send(res, 200, { proposals: await repo.workspaceGetProposals(url.searchParams.get("status") || undefined) });
+    }
+    if (req.method === "POST" && url.pathname === "/api/workspace/proposals") {
+      return send(res, 201, { proposal: await repo.workspaceCreateProposal(await json(req), "external_api") });
+    }
+    const workspaceMatch = url.pathname.match(/^\/api\/workspace\/proposals\/([^/]+)$/);
+    if (req.method === "GET" && workspaceMatch) {
+      const proposal = await repo.workspaceGetProposal(workspaceMatch[1]);
+      return proposal ? send(res, 200, { proposal }) : send(res, 404, { error: "Workspace proposal not found" });
+    }
+    if (req.method === "PATCH" && workspaceMatch) {
+      const proposal = await repo.workspaceUpdateProposal(workspaceMatch[1], await json(req), "external_api");
+      return proposal ? send(res, 200, { proposal }) : send(res, 404, { error: "Workspace proposal not found" });
+    }
+    const workspaceCommentMatch = url.pathname.match(/^\/api\/workspace\/proposals\/([^/]+)\/comments$/);
+    if (req.method === "POST" && workspaceCommentMatch) {
+      const body = await json(req);
+      const proposal = await repo.workspaceAddComment(workspaceCommentMatch[1], body.body, body.author_agent_key, "external_api");
+      return proposal ? send(res, 201, { proposal }) : send(res, 404, { error: "Workspace proposal not found" });
+    }
+    const workspaceStatusMatch = url.pathname.match(/^\/api\/workspace\/proposals\/([^/]+)\/status$/);
+    if (req.method === "POST" && workspaceStatusMatch) {
+      const body = await json(req);
+      const proposal = await repo.workspaceSetStatus(workspaceStatusMatch[1], body.status, body.note, "external_api");
+      return proposal ? send(res, 200, { proposal }) : send(res, 404, { error: "Workspace proposal not found" });
+    }
+    const workspaceConvertMatch = url.pathname.match(/^\/api\/workspace\/proposals\/([^/]+)\/convert$/);
+    if (req.method === "POST" && workspaceConvertMatch) {
+      const body = await json(req);
+      const result = await repo.workspaceConvertItems(workspaceConvertMatch[1], body.item_ids || [], "external_api");
+      return result ? send(res, 200, result) : send(res, 404, { error: "Workspace proposal not found" });
+    }
     if (req.method === "POST" && url.pathname === "/api/proposals") return send(res, 201, { proposal: await repo.createProposal(await json(req)) });
     const taskMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)$/);
     if (req.method === "GET" && taskMatch) {

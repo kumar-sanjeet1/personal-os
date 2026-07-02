@@ -8,6 +8,7 @@ export type AssistantReference = {
   kind: "stream" | "project" | "task" | "goal" | "person";
   id: string;
   name: string;
+  agentKey?: string | null;
   area?: "work" | "personal";
   streamId?: string | null;
   projectId?: string | null;
