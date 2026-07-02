@@ -155,6 +155,64 @@ export type WorkspaceProposal = {
   events: WorkspaceEvent[];
 };
 
+export type StreamKnowledge = {
+  id: string;
+  streamId: string;
+  title: string;
+  summary: string;
+  bodyMd: string;
+  version: number;
+  source: string;
+  updatedByUserId: string | null;
+  updatedByAgentKey: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type StreamKnowledgeUpdateStatus = "pending" | "approved" | "rejected";
+
+export type StreamKnowledgeUpdateProposal = {
+  id: string;
+  streamId: string;
+  knowledgeId: string | null;
+  status: StreamKnowledgeUpdateStatus;
+  patchMd: string;
+  reason: string;
+  source: string;
+  sourceTaskId: string | null;
+  sourceProposalId: string | null;
+  authorUserId: string | null;
+  authorAgentKey: string | null;
+  decidedByUserId: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type StreamKnowledgeEvent = {
+  id: string;
+  streamId: string;
+  knowledgeId: string | null;
+  updateProposalId: string | null;
+  eventType: string;
+  note: string | null;
+  patchMd: string | null;
+  beforeVersion: number | null;
+  afterVersion: number | null;
+  source: string;
+  sourceTaskId: string | null;
+  sourceProposalId: string | null;
+  authorUserId: string | null;
+  authorAgentKey: string | null;
+  createdAt: string;
+};
+
+export type StreamKnowledgeBundle = {
+  knowledge: StreamKnowledge | null;
+  pendingUpdates: StreamKnowledgeUpdateProposal[];
+  events: StreamKnowledgeEvent[];
+};
+
 export type ProposalChange =
   | string
   | {

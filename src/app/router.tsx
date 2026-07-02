@@ -13,6 +13,9 @@ const StreamDetail = lazy(() =>
 const ProjectDetail = lazy(() =>
   import("@/features/area/ProjectDetail").then((m) => ({ default: m.ProjectDetail })),
 );
+const StreamKnowledgePage = lazy(() =>
+  import("@/features/area/StreamKnowledgePage").then((m) => ({ default: m.StreamKnowledgePage })),
+);
 const WorkPage = lazy(() => import("@/features/work/WorkPage").then((m) => ({ default: m.WorkPage })));
 const PersonalPage = lazy(() =>
   import("@/features/personal/PersonalPage").then((m) => ({ default: m.PersonalPage })),
@@ -54,6 +57,7 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <HomePage /> },
       { path: "work", element: lazyPage(<WorkPage />) },
+      { path: "work/:streamId/knowledge", element: lazyPage(<StreamKnowledgePage />) },
       { path: "work/:streamId", element: lazyPage(<StreamDetail area="work" />) },
       { path: "work/:streamId/:projectId", element: lazyPage(<ProjectDetail area="work" />) },
       { path: "workspace", element: lazyPage(<OwnerOnlyRoute><WorkspacePage /></OwnerOnlyRoute>) },

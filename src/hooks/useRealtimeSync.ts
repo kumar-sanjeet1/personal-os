@@ -30,6 +30,9 @@ const TABLE_KEYS: Record<string, QueryKey[]> = {
   workspace_proposal_items: [["workspace_proposals"], ["tasks"]],
   workspace_comments: [["workspace_proposals"]],
   workspace_events: [["workspace_proposals"]],
+  stream_knowledge: [["stream_knowledge"]],
+  stream_knowledge_update_proposals: [["stream_knowledge"]],
+  stream_knowledge_events: [["stream_knowledge"]],
   coach_notifications: [["coach_notifications"]],
 };
 

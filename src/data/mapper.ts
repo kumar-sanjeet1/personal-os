@@ -24,6 +24,9 @@ import type {
   WorkspaceProposalItemRow,
   WorkspaceCommentRow,
   WorkspaceEventRow,
+  StreamKnowledgeRow,
+  StreamKnowledgeUpdateProposalRow,
+  StreamKnowledgeEventRow,
 } from "@/types/database";
 import type {
   Task,
@@ -51,6 +54,9 @@ import type {
   WorkspaceProposalItem,
   WorkspaceComment,
   WorkspaceEvent,
+  StreamKnowledge,
+  StreamKnowledgeUpdateProposal,
+  StreamKnowledgeEvent,
 } from "@/types/domain";
 import { formatDue, formatTime, formatEffort } from "@/lib/dateUtils";
 
@@ -346,6 +352,64 @@ export function dbWorkspaceProposalToUi(
     items: items.map(dbWorkspaceItemToUi).sort((a, b) => a.sortOrder - b.sortOrder),
     comments: comments.map(dbWorkspaceCommentToUi),
     events: events.map(dbWorkspaceEventToUi),
+  };
+}
+
+export function dbStreamKnowledgeToUi(row: StreamKnowledgeRow): StreamKnowledge {
+  return {
+    id: row.id,
+    streamId: row.stream_id,
+    title: row.title,
+    summary: row.summary,
+    bodyMd: row.body_md,
+    version: row.version,
+    source: row.source,
+    updatedByUserId: row.updated_by_user_id,
+    updatedByAgentKey: row.updated_by_agent_key,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function dbStreamKnowledgeUpdateProposalToUi(
+  row: StreamKnowledgeUpdateProposalRow,
+): StreamKnowledgeUpdateProposal {
+  return {
+    id: row.id,
+    streamId: row.stream_id,
+    knowledgeId: row.knowledge_id,
+    status: row.status,
+    patchMd: row.patch_md,
+    reason: row.reason,
+    source: row.source,
+    sourceTaskId: row.source_task_id,
+    sourceProposalId: row.source_proposal_id,
+    authorUserId: row.author_user_id,
+    authorAgentKey: row.author_agent_key,
+    decidedByUserId: row.decided_by_user_id,
+    decidedAt: row.decided_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function dbStreamKnowledgeEventToUi(row: StreamKnowledgeEventRow): StreamKnowledgeEvent {
+  return {
+    id: row.id,
+    streamId: row.stream_id,
+    knowledgeId: row.knowledge_id,
+    updateProposalId: row.update_proposal_id,
+    eventType: row.event_type,
+    note: row.note,
+    patchMd: row.patch_md,
+    beforeVersion: row.before_version,
+    afterVersion: row.after_version,
+    source: row.source,
+    sourceTaskId: row.source_task_id,
+    sourceProposalId: row.source_proposal_id,
+    authorUserId: row.author_user_id,
+    authorAgentKey: row.author_agent_key,
+    createdAt: row.created_at,
   };
 }
 

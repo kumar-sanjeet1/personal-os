@@ -149,6 +149,24 @@ export interface Database {
         Update: { id?: string; owner_id?: string; proposal_id?: string; event_type?: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; created_at?: string };
         Relationships: [];
       };
+      stream_knowledge: {
+        Row: { id: string; owner_id: string; stream_id: string; title: string; summary: string; body_md: string; version: number; source: SourceChannel; created_by_user_id: string | null; updated_by_user_id: string | null; updated_by_agent_key: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; stream_id: string; title?: string; summary?: string; body_md?: string; version?: number; source?: SourceChannel; created_by_user_id?: string | null; updated_by_user_id?: string | null; updated_by_agent_key?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; stream_id?: string; title?: string; summary?: string; body_md?: string; version?: number; source?: SourceChannel; created_by_user_id?: string | null; updated_by_user_id?: string | null; updated_by_agent_key?: string | null; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
+      stream_knowledge_update_proposals: {
+        Row: { id: string; owner_id: string; stream_id: string; knowledge_id: string | null; status: "pending" | "approved" | "rejected"; patch_md: string; reason: string; source: SourceChannel; source_task_id: string | null; source_proposal_id: string | null; author_user_id: string | null; author_agent_key: string | null; decided_by_user_id: string | null; decided_at: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; stream_id: string; knowledge_id?: string | null; status?: "pending" | "approved" | "rejected"; patch_md: string; reason: string; source?: SourceChannel; source_task_id?: string | null; source_proposal_id?: string | null; author_user_id?: string | null; author_agent_key?: string | null; decided_by_user_id?: string | null; decided_at?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; stream_id?: string; knowledge_id?: string | null; status?: "pending" | "approved" | "rejected"; patch_md?: string; reason?: string; source?: SourceChannel; source_task_id?: string | null; source_proposal_id?: string | null; author_user_id?: string | null; author_agent_key?: string | null; decided_by_user_id?: string | null; decided_at?: string | null; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
+      stream_knowledge_events: {
+        Row: { id: string; owner_id: string; stream_id: string; knowledge_id: string | null; update_proposal_id: string | null; event_type: string; note: string | null; patch_md: string | null; before_version: number | null; after_version: number | null; source: SourceChannel; source_task_id: string | null; source_proposal_id: string | null; author_user_id: string | null; author_agent_key: string | null; created_at: string };
+        Insert: { id?: string; owner_id: string; stream_id: string; knowledge_id?: string | null; update_proposal_id?: string | null; event_type: string; note?: string | null; patch_md?: string | null; before_version?: number | null; after_version?: number | null; source?: SourceChannel; source_task_id?: string | null; source_proposal_id?: string | null; author_user_id?: string | null; author_agent_key?: string | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; stream_id?: string; knowledge_id?: string | null; update_proposal_id?: string | null; event_type?: string; note?: string | null; patch_md?: string | null; before_version?: number | null; after_version?: number | null; source?: SourceChannel; source_task_id?: string | null; source_proposal_id?: string | null; author_user_id?: string | null; author_agent_key?: string | null; created_at?: string };
+        Relationships: [];
+      };
       coach_notifications: {
         Row: { id: string; owner_id: string; kind: string; title: string; body: string | null; severity: string; status: string; area: string | null; entity_type: string | null; entity_id: string | null; action_url: string | null; fingerprint: string; metadata: Json; due_at: string | null; expires_at: string | null; created_at: string; updated_at: string };
         Insert: { id?: string; owner_id: string; kind: string; title: string; body?: string | null; severity?: string; status?: string; area?: string | null; entity_type?: string | null; entity_id?: string | null; action_url?: string | null; fingerprint: string; metadata?: Json; due_at?: string | null; expires_at?: string | null; created_at?: string; updated_at?: string };
@@ -221,6 +239,13 @@ export type WorkspaceProposalItemInsert = Database["public"]["Tables"]["workspac
 export type WorkspaceProposalItemUpdate = Database["public"]["Tables"]["workspace_proposal_items"]["Update"];
 export type WorkspaceCommentRow = Database["public"]["Tables"]["workspace_comments"]["Row"];
 export type WorkspaceEventRow = Database["public"]["Tables"]["workspace_events"]["Row"];
+export type StreamKnowledgeRow = Database["public"]["Tables"]["stream_knowledge"]["Row"];
+export type StreamKnowledgeInsert = Database["public"]["Tables"]["stream_knowledge"]["Insert"];
+export type StreamKnowledgeUpdate = Database["public"]["Tables"]["stream_knowledge"]["Update"];
+export type StreamKnowledgeUpdateProposalRow = Database["public"]["Tables"]["stream_knowledge_update_proposals"]["Row"];
+export type StreamKnowledgeUpdateProposalInsert = Database["public"]["Tables"]["stream_knowledge_update_proposals"]["Insert"];
+export type StreamKnowledgeEventRow = Database["public"]["Tables"]["stream_knowledge_events"]["Row"];
+export type StreamKnowledgeEventInsert = Database["public"]["Tables"]["stream_knowledge_events"]["Insert"];
 export type CoachNotificationRow = Database["public"]["Tables"]["coach_notifications"]["Row"];
 export type CoachNotificationInsert = Database["public"]["Tables"]["coach_notifications"]["Insert"];
 export type AreaRow = Database["public"]["Tables"]["areas"]["Row"];

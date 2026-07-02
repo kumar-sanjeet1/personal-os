@@ -100,6 +100,9 @@ const store = {
   workspace_items: [],
   workspace_comments: [],
   workspace_events: [],
+  stream_knowledge: [],
+  stream_knowledge_update_proposals: [],
+  stream_knowledge_events: [],
 };
 
 // ---------------------------------------------------------------------------
@@ -116,6 +119,51 @@ const supabase =
 
 const SOURCE_VALUES = new Set(["pwa", "pwa_chat", "mcp", "external_api", "import", "system"]);
 const safeSource = (s) => (SOURCE_VALUES.has(s) ? s : "external_api");
+
+function defaultStreamKnowledgeBody(streamName = "Stream") {
+  return `# ${streamName} Stream Knowledge
+
+## Current Objective
+- Define what this stream is trying to achieve right now.
+
+## Active Projects
+- List active projects and their current state.
+
+## Known Constraints
+- Add constraints agents and humans must respect.
+
+## Recent Decisions
+- Add important decisions with dates and rationale.
+
+## Current Risks / Blockers
+- Track risks, blockers, and repeated problems.
+
+## Completed Meaningful Work
+- Record meaningful completed outcomes, not every small task.
+
+## Metrics / Signals
+- Add numbers, qualitative signals, and leading indicators.
+
+## Agent Instructions
+- Agents must read this knowledge before proposing or working on stream tasks.
+- Agents should propose updates after meaningful task completion.
+
+## Open Questions
+- Add questions that need admin clarification.
+`;
+}
+
+function summarizeKnowledge(body = "") {
+  const firstBullet = String(body)
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line.startsWith("- ") && line.length > 3);
+  return (firstBullet?.replace(/^-+\s*/, "") || "Canonical stream knowledge is ready to be filled.").slice(0, 240);
+}
+
+function appendKnowledgePatch(body = "", patch = "") {
+  return `${String(body || "").trim()}\n\n---\n\n## Approved Knowledge Update - ${new Date().toLocaleDateString("en-CA")}\n\n${String(patch || "").trim()}\n`;
+}
 
 // Single owner's timezone, used for all bare-date → datetime conversions. JS
 // getTimezoneOffset() convention (IST = UTC+5:30 → -330). Override per deployment.
@@ -339,6 +387,16 @@ function memoryRepo() {
     },
     async workspaceCreateProposal(input = {}, source = "mcp") {
       const id = randomUUID();
+      const streamId = input.stream_id || input.streamId || null;
+      let metadata = input.metadata || {};
+      if (streamId) {
+        const bundle = await this.getStreamKnowledge(streamId);
+        metadata = {
+          ...metadata,
+          stream_knowledge_id: bundle.knowledge?.id ?? null,
+          stream_knowledge_version: bundle.knowledge?.version ?? null,
+        };
+      }
       const proposal = {
         id,
         owner_id: "owner",
@@ -349,7 +407,7 @@ function memoryRepo() {
         source_agent_key: input.source_agent_key || input.sourceAgentKey || null,
         source_channel: safeSource(source),
         area: input.area || "work",
-        stream_id: input.stream_id || input.streamId || null,
+        stream_id: streamId,
         project_id: input.project_id || input.projectId || null,
         client_name: input.client_name || input.clientName || null,
         product_name: input.product_name || input.productName || null,
@@ -358,7 +416,7 @@ function memoryRepo() {
         risks: input.risks || [],
         plan_md: input.plan_md || input.planMd || null,
         expected_outcome: input.expected_outcome || input.expectedOutcome || null,
-        metadata: input.metadata || {},
+        metadata,
         created_at: now(),
         updated_at: now(),
       };
@@ -464,6 +522,129 @@ function memoryRepo() {
       proposal.converted_at = now();
       proposal.updated_at = now();
       return { proposal: await this.workspaceGetProposal(id), tasks };
+    },
+    async getStreamKnowledge(streamId) {
+      let knowledge = store.stream_knowledge.find((row) => row.stream_id === streamId);
+      if (!knowledge) {
+        const streamName = store.projects.find((p) => p.stream === streamId)?.stream || streamId || "Stream";
+        const body = defaultStreamKnowledgeBody(streamName);
+        knowledge = {
+          id: randomUUID(),
+          owner_id: "owner",
+          stream_id: streamId,
+          title: `${streamName} Stream Knowledge`,
+          summary: summarizeKnowledge(body),
+          body_md: body,
+          version: 1,
+          source: "system",
+          created_at: now(),
+          updated_at: now(),
+        };
+        store.stream_knowledge.push(knowledge);
+        store.stream_knowledge_events.push({
+          id: randomUUID(),
+          owner_id: "owner",
+          stream_id: streamId,
+          knowledge_id: knowledge.id,
+          event_type: "created",
+          note: "Canonical stream knowledge initialized.",
+          after_version: 1,
+          source: "system",
+          created_at: now(),
+        });
+      }
+      return {
+        knowledge,
+        pending_updates: store.stream_knowledge_update_proposals.filter((p) => p.stream_id === streamId && p.status === "pending"),
+        events: store.stream_knowledge_events.filter((e) => e.stream_id === streamId),
+      };
+    },
+    async searchStreamKnowledge(query, streamId) {
+      const q = String(query || "").toLowerCase();
+      return store.stream_knowledge
+        .filter((row) => (!streamId || row.stream_id === streamId) && (!q || `${row.title} ${row.summary} ${row.body_md}`.toLowerCase().includes(q)))
+        .map((row) => ({ ...row, match: row.summary || row.body_md.slice(0, 240) }));
+    },
+    async proposeStreamKnowledgeUpdate(input = {}, source = "mcp") {
+      const streamId = input.stream_id || input.streamId;
+      if (!streamId) throw new Error("stream_id is required.");
+      const bundle = await this.getStreamKnowledge(streamId);
+      const proposal = {
+        id: randomUUID(),
+        owner_id: "owner",
+        stream_id: streamId,
+        knowledge_id: bundle.knowledge?.id || null,
+        status: "pending",
+        patch_md: input.patch_md || input.patchMd || "",
+        reason: input.reason || "Knowledge update proposed.",
+        source: safeSource(source),
+        source_task_id: input.source_task_id || input.sourceTaskId || null,
+        source_proposal_id: input.source_proposal_id || input.sourceProposalId || null,
+        author_agent_key: input.author_agent_key || input.authorAgentKey || null,
+        created_at: now(),
+        updated_at: now(),
+      };
+      store.stream_knowledge_update_proposals.unshift(proposal);
+      store.stream_knowledge_events.push({
+        id: randomUUID(),
+        owner_id: "owner",
+        stream_id: streamId,
+        knowledge_id: proposal.knowledge_id,
+        update_proposal_id: proposal.id,
+        event_type: "update_proposed",
+        note: proposal.reason,
+        patch_md: proposal.patch_md,
+        source: safeSource(source),
+        author_agent_key: proposal.author_agent_key,
+        created_at: now(),
+      });
+      return proposal;
+    },
+    async decideStreamKnowledgeUpdate(updateId, decision, source = "mcp") {
+      const proposal = store.stream_knowledge_update_proposals.find((p) => p.id === updateId);
+      if (!proposal) return null;
+      if (proposal.status !== "pending") return proposal;
+      proposal.status = decision;
+      proposal.decided_at = now();
+      proposal.updated_at = now();
+      const knowledge = store.stream_knowledge.find((row) => row.stream_id === proposal.stream_id);
+      if (decision === "approved" && knowledge) {
+        const before = knowledge.version || 1;
+        knowledge.body_md = appendKnowledgePatch(knowledge.body_md, proposal.patch_md);
+        knowledge.summary = summarizeKnowledge(knowledge.body_md);
+        knowledge.version = before + 1;
+        knowledge.source = safeSource(source);
+        knowledge.updated_by_agent_key = proposal.author_agent_key || null;
+        knowledge.updated_at = now();
+        store.stream_knowledge_events.push({
+          id: randomUUID(),
+          owner_id: "owner",
+          stream_id: proposal.stream_id,
+          knowledge_id: knowledge.id,
+          update_proposal_id: proposal.id,
+          event_type: "update_approved",
+          note: proposal.reason,
+          patch_md: proposal.patch_md,
+          before_version: before,
+          after_version: knowledge.version,
+          source: safeSource(source),
+          created_at: now(),
+        });
+      } else {
+        store.stream_knowledge_events.push({
+          id: randomUUID(),
+          owner_id: "owner",
+          stream_id: proposal.stream_id,
+          knowledge_id: knowledge?.id || null,
+          update_proposal_id: proposal.id,
+          event_type: "update_rejected",
+          note: proposal.reason,
+          patch_md: proposal.patch_md,
+          source: safeSource(source),
+          created_at: now(),
+        });
+      }
+      return this.getStreamKnowledge(proposal.stream_id);
     },
     async deleteTask(id) {
       const idx = store.tasks.findIndex((t) => t.id === id);
@@ -1152,6 +1333,16 @@ function supabaseRepo() {
 
   async function workspaceCreateProposal(input = {}, source = "mcp") {
     const ownerId = await getOwnerId();
+    const streamId = input.stream_id || input.streamId || null;
+    let metadata = input.metadata && typeof input.metadata === "object" ? input.metadata : {};
+    if (streamId) {
+      const knowledge = await ensureStreamKnowledge(streamId, source);
+      metadata = {
+        ...metadata,
+        stream_knowledge_id: knowledge.id,
+        stream_knowledge_version: knowledge.version,
+      };
+    }
     const { data, error } = await supabase
       .from("workspace_proposals")
       .insert({
@@ -1163,7 +1354,7 @@ function supabaseRepo() {
         source_agent_key: input.source_agent_key || input.sourceAgentKey || null,
         source_channel: safeSource(input.source_channel || input.sourceChannel || source),
         area: input.area || "work",
-        stream_id: input.stream_id || input.streamId || null,
+        stream_id: streamId,
         project_id: input.project_id || input.projectId || null,
         client_name: input.client_name || input.clientName || null,
         product_name: input.product_name || input.productName || null,
@@ -1172,7 +1363,7 @@ function supabaseRepo() {
         risks: Array.isArray(input.risks) ? input.risks : [],
         plan_md: input.plan_md || input.planMd || null,
         expected_outcome: input.expected_outcome || input.expectedOutcome || null,
-        metadata: input.metadata && typeof input.metadata === "object" ? input.metadata : {},
+        metadata,
       })
       .select("*")
       .single();
@@ -1334,6 +1525,247 @@ function supabaseRepo() {
     return { proposal: await workspaceGetProposal(id), tasks };
   }
 
+  async function streamKnowledgeEvent(ownerId, input = {}) {
+    const { error } = await supabase.from("stream_knowledge_events").insert({
+      owner_id: ownerId,
+      stream_id: input.stream_id,
+      knowledge_id: input.knowledge_id || null,
+      update_proposal_id: input.update_proposal_id || null,
+      event_type: input.event_type,
+      note: input.note || null,
+      patch_md: input.patch_md || null,
+      before_version: input.before_version ?? null,
+      after_version: input.after_version ?? null,
+      source: safeSource(input.source),
+      source_task_id: input.source_task_id || null,
+      source_proposal_id: input.source_proposal_id || null,
+      author_user_id: input.author_user_id || null,
+      author_agent_key: input.author_agent_key || null,
+    });
+    if (error) {
+      if (STRICT_AUDIT) throw new Error(`Stream knowledge event failed: ${error.message}`);
+      console.error("stream_knowledge_events insert failed (non-fatal):", error.message);
+    }
+  }
+
+  async function getStreamName(streamId, ownerId) {
+    const { data, error } = await supabase
+      .from("streams")
+      .select("name")
+      .eq("id", streamId)
+      .eq("owner_id", ownerId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return data?.name || "Stream";
+  }
+
+  async function ensureStreamKnowledge(streamId, source = "system") {
+    const ownerId = await getOwnerId();
+    const { data: existing, error: existingError } = await supabase
+      .from("stream_knowledge")
+      .select("*")
+      .eq("owner_id", ownerId)
+      .eq("stream_id", streamId)
+      .maybeSingle();
+    if (existingError) throw new Error(existingError.message);
+    if (existing) return existing;
+
+    const streamName = await getStreamName(streamId, ownerId);
+    const body = defaultStreamKnowledgeBody(streamName);
+    const { data, error } = await supabase
+      .from("stream_knowledge")
+      .insert({
+        owner_id: ownerId,
+        stream_id: streamId,
+        title: `${streamName} Stream Knowledge`,
+        summary: summarizeKnowledge(body),
+        body_md: body,
+        version: 1,
+        source: safeSource(source),
+      })
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await streamKnowledgeEvent(ownerId, {
+      stream_id: streamId,
+      knowledge_id: data.id,
+      event_type: "created",
+      note: "Canonical stream knowledge initialized.",
+      after_version: 1,
+      source,
+    });
+    return data;
+  }
+
+  async function getStreamKnowledge(streamId) {
+    if (!streamId) throw new Error("stream_id is required.");
+    const ownerId = await getOwnerId();
+    const knowledge = await ensureStreamKnowledge(streamId, "system");
+    const [updates, events] = await Promise.all([
+      supabase
+        .from("stream_knowledge_update_proposals")
+        .select("*")
+        .eq("owner_id", ownerId)
+        .eq("stream_id", streamId)
+        .eq("status", "pending")
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("stream_knowledge_events")
+        .select("*")
+        .eq("owner_id", ownerId)
+        .eq("stream_id", streamId)
+        .order("created_at", { ascending: false })
+        .limit(50),
+    ]);
+    if (updates.error) throw new Error(updates.error.message);
+    if (events.error) throw new Error(events.error.message);
+    return {
+      knowledge,
+      pending_updates: updates.data || [],
+      events: events.data || [],
+      source_ids: {
+        stream_id: streamId,
+        knowledge_id: knowledge.id,
+        version: knowledge.version,
+      },
+    };
+  }
+
+  async function searchStreamKnowledge(query = "", streamId = null) {
+    const ownerId = await getOwnerId();
+    let q = supabase
+      .from("stream_knowledge")
+      .select("*, stream:streams(id,name)")
+      .eq("owner_id", ownerId)
+      .order("updated_at", { ascending: false })
+      .limit(25);
+    if (streamId) q = q.eq("stream_id", streamId);
+    const term = String(query || "").trim();
+    if (term) q = q.or(`title.ilike.%${term}%,summary.ilike.%${term}%,body_md.ilike.%${term}%`);
+    const { data, error } = await q;
+    if (error) throw new Error(error.message);
+    return (data || []).map((row) => ({
+      id: row.id,
+      stream_id: row.stream_id,
+      stream_name: row.stream?.name ?? null,
+      title: row.title,
+      summary: row.summary,
+      version: row.version,
+      updated_at: row.updated_at,
+      excerpt: row.summary || String(row.body_md || "").slice(0, 320),
+    }));
+  }
+
+  async function proposeStreamKnowledgeUpdate(input = {}, source = "mcp") {
+    const streamId = input.stream_id || input.streamId;
+    const patchMd = String(input.patch_md || input.patchMd || "").trim();
+    const reason = String(input.reason || "").trim();
+    if (!streamId) throw new Error("stream_id is required.");
+    if (!patchMd) throw new Error("patch_md is required.");
+    if (!reason) throw new Error("reason is required.");
+    const ownerId = await getOwnerId();
+    const knowledge = await ensureStreamKnowledge(streamId, source);
+    const { data, error } = await supabase
+      .from("stream_knowledge_update_proposals")
+      .insert({
+        owner_id: ownerId,
+        stream_id: streamId,
+        knowledge_id: knowledge.id,
+        patch_md: patchMd,
+        reason,
+        source: safeSource(source),
+        source_task_id: input.source_task_id || input.sourceTaskId || null,
+        source_proposal_id: input.source_proposal_id || input.sourceProposalId || null,
+        author_agent_key: input.author_agent_key || input.authorAgentKey || null,
+      })
+      .select("*")
+      .single();
+    if (error) throw new Error(error.message);
+    await streamKnowledgeEvent(ownerId, {
+      stream_id: streamId,
+      knowledge_id: knowledge.id,
+      update_proposal_id: data.id,
+      event_type: "update_proposed",
+      note: reason,
+      patch_md: patchMd,
+      source,
+      source_task_id: input.source_task_id || input.sourceTaskId || null,
+      source_proposal_id: input.source_proposal_id || input.sourceProposalId || null,
+      author_agent_key: input.author_agent_key || input.authorAgentKey || null,
+    });
+    return data;
+  }
+
+  async function decideStreamKnowledgeUpdate(updateId, decision, source = "mcp") {
+    if (!["approved", "rejected"].includes(decision)) throw new Error("decision must be approved or rejected.");
+    const ownerId = await getOwnerId();
+    const { data: proposal, error: proposalError } = await supabase
+      .from("stream_knowledge_update_proposals")
+      .select("*")
+      .eq("id", updateId)
+      .eq("owner_id", ownerId)
+      .maybeSingle();
+    if (proposalError) throw new Error(proposalError.message);
+    if (!proposal) return null;
+    if (proposal.status !== "pending") return getStreamKnowledge(proposal.stream_id);
+
+    const knowledge = await ensureStreamKnowledge(proposal.stream_id, source);
+    const nowIso = new Date().toISOString();
+    const { error: statusError } = await supabase
+      .from("stream_knowledge_update_proposals")
+      .update({ status: decision, decided_at: nowIso, updated_at: nowIso })
+      .eq("id", updateId)
+      .eq("owner_id", ownerId);
+    if (statusError) throw new Error(statusError.message);
+
+    if (decision === "rejected") {
+      await streamKnowledgeEvent(ownerId, {
+        stream_id: proposal.stream_id,
+        knowledge_id: knowledge.id,
+        update_proposal_id: updateId,
+        event_type: "update_rejected",
+        note: proposal.reason,
+        patch_md: proposal.patch_md,
+        source,
+        source_task_id: proposal.source_task_id,
+        source_proposal_id: proposal.source_proposal_id,
+        author_agent_key: proposal.author_agent_key,
+      });
+      return getStreamKnowledge(proposal.stream_id);
+    }
+
+    const nextVersion = Number(knowledge.version || 1) + 1;
+    const nextBody = appendKnowledgePatch(knowledge.body_md, proposal.patch_md);
+    const { error: updateError } = await supabase
+      .from("stream_knowledge")
+      .update({
+        body_md: nextBody,
+        summary: summarizeKnowledge(nextBody),
+        version: nextVersion,
+        source: safeSource(source),
+        updated_by_agent_key: proposal.author_agent_key || null,
+        updated_at: nowIso,
+      })
+      .eq("id", knowledge.id)
+      .eq("owner_id", ownerId);
+    if (updateError) throw new Error(updateError.message);
+    await streamKnowledgeEvent(ownerId, {
+      stream_id: proposal.stream_id,
+      knowledge_id: knowledge.id,
+      update_proposal_id: updateId,
+      event_type: "update_approved",
+      note: proposal.reason,
+      patch_md: proposal.patch_md,
+      before_version: knowledge.version,
+      after_version: nextVersion,
+      source,
+      source_task_id: proposal.source_task_id,
+      source_proposal_id: proposal.source_proposal_id,
+      author_agent_key: proposal.author_agent_key,
+    });
+    return getStreamKnowledge(proposal.stream_id);
+  }
+
   /** Owner-scoped HARD delete (no `deleted` status in the enum without a migration;
    *  task_events cascade via FK). Returns null if the task doesn't exist. */
   async function deleteTask(id) {
@@ -1426,6 +1858,10 @@ function supabaseRepo() {
     workspaceUpdateProposal,
     workspaceSetStatus,
     workspaceConvertItems,
+    getStreamKnowledge,
+    searchStreamKnowledge,
+    proposeStreamKnowledgeUpdate,
+    decideStreamKnowledgeUpdate,
   };
 }
 
@@ -1726,6 +2162,18 @@ const toolDefinitions = [
   ["brain_delete_goal", "Delete a duplicate or junk goal. Linked tasks and milestones are preserved but unlinked from the deleted goal.", objectSchema({ goal_id: string("Goal id"), note: string("Reason for deletion") }, ["goal_id"])],
   ["brain_get_today", "Get tasks due today (or for an explicit ISO date). Defaults to today in the owner's timezone when no date is given.", objectSchema({ date: string("Optional ISO date YYYY-MM-DD; defaults to today") })],
   ["brain_get_week", "Get tasks, goals, and proposals for weekly planning.", objectSchema({ date: string("ISO date within the requested week") })],
+  ["brain_get_stream_knowledge", "Get canonical markdown knowledge for a stream, including version, pending updates, events, and source ids. Agents must call this before planning or working on stream tasks.", objectSchema({ stream_id: string("Stream id") }, ["stream_id"])],
+  ["brain_search_stream_knowledge", "Search canonical stream knowledge documents. Optionally filter by stream_id.", objectSchema({ query: string("Search query"), stream_id: string("Optional stream id") }, ["query"])],
+  ["brain_propose_stream_knowledge_update", "Create an approval-required stream knowledge update proposal. Does not mutate canonical knowledge.", objectSchema({
+    stream_id: string("Stream id"),
+    patch_md: string("Markdown update to append if approved"),
+    reason: string("Why this knowledge should change"),
+    source_task_id: string("Optional source task id"),
+    source_proposal_id: string("Optional source Workspace proposal id"),
+    author_agent_key: string("Optional agent author key"),
+  }, ["stream_id", "patch_md", "reason"])],
+  ["brain_approve_stream_knowledge_update", "Approve a pending stream knowledge update and append it to canonical markdown.", objectSchema({ update_id: string("Knowledge update proposal id") }, ["update_id"])],
+  ["brain_reject_stream_knowledge_update", "Reject a pending stream knowledge update without changing canonical markdown.", objectSchema({ update_id: string("Knowledge update proposal id") }, ["update_id"])],
   ["brain_capture", "Capture a rough natural-language task. Parses Area:/Stream:/today|tomorrow|YYYY-MM-DD/HH:MM am-pm/priority and returns the created task plus a `parsed` summary.", objectSchema({ raw_message: string("Natural-language capture") }, ["raw_message"])],
   ["brain_record_event", "Update a task and append an audited event. `changes` may include: title, description, status, priority, due_at (ISO, preferred), due_date (YYYY-MM-DD), effort_minutes/effortMinutes, area ('work'|'personal'), stream (name, resolved to a stream), project_id, goal_id. The result lists any fields that couldn't be applied under `warnings`.", objectSchema({ task_id: string("Task id"), changes: { type: "object" }, note: string("Reason or progress note") }, ["task_id", "changes"])],
   ["brain_delete_task", "Permanently delete a task (hard delete; its events cascade). Use to remove junk/duplicate captures.", objectSchema({ task_id: string("Task id") }, ["task_id"])],
@@ -1815,6 +2263,19 @@ async function callTool(name, args = {}) {
   }
   if (name === "brain_get_today") return repo.getToday(args.date);
   if (name === "brain_get_week") return repo.getWeek(args.date);
+  if (name === "brain_get_stream_knowledge") return repo.getStreamKnowledge(args.stream_id);
+  if (name === "brain_search_stream_knowledge") return repo.searchStreamKnowledge(args.query || "", args.stream_id || null);
+  if (name === "brain_propose_stream_knowledge_update") return repo.proposeStreamKnowledgeUpdate(args, "mcp");
+  if (name === "brain_approve_stream_knowledge_update") {
+    const result = await repo.decideStreamKnowledgeUpdate(args.update_id, "approved", "mcp");
+    if (!result) throw new Error(`brain_approve_stream_knowledge_update: update "${args.update_id}" not found`);
+    return result;
+  }
+  if (name === "brain_reject_stream_knowledge_update") {
+    const result = await repo.decideStreamKnowledgeUpdate(args.update_id, "rejected", "mcp");
+    if (!result) throw new Error(`brain_reject_stream_knowledge_update: update "${args.update_id}" not found`);
+    return result;
+  }
   if (name === "brain_capture") return repo.capture(args.raw_message || "", "mcp");
   if (name === "brain_record_event") return repo.updateTask(args.task_id, args.changes || {}, args.note, "mcp");
   if (name === "brain_delete_task") {

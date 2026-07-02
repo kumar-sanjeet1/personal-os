@@ -1,6 +1,6 @@
 import { Link, useParams } from "react-router-dom";
 import { useState } from "react";
-import { AlertCircle, ArrowRight, CheckCircle2, CircleDot, Filter, Flame, ShieldAlert } from "lucide-react";
+import { AlertCircle, ArrowRight, BookOpenText, CheckCircle2, CircleDot, Filter, Flame, ShieldAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 import { useStreams } from "@/hooks/useStreams";
@@ -8,6 +8,7 @@ import { useProjects } from "@/hooks/useProjects";
 import { useTasks } from "@/hooks/useTasks";
 import { useGoals, useStreamGoals } from "@/hooks/useGoals";
 import { useStreamActivity } from "@/hooks/useProjectActivity";
+import { useStreamKnowledge } from "@/hooks/useStreamKnowledge";
 import { streamAccent } from "@/lib/tokens";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { SectionHeader } from "@/components/shared/SectionHeader";
@@ -60,6 +61,11 @@ function StatCard({ icon: Icon, label, value, urgent = false }: { icon: LucideIc
   );
 }
 
+function formatKnowledgeDate(value?: string | null) {
+  if (!value) return "Not initialized";
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(value));
+}
+
 export function StreamDetail({ area }: { area: "work" | "personal" }) {
   const { streamId } = useParams();
   const base = area === "work" ? "/work" : "/personal";
@@ -71,6 +77,7 @@ export function StreamDetail({ area }: { area: "work" | "personal" }) {
   const { data: streamGoals, isLoading: streamGoalsLoading } = useStreamGoals(streamId!);
   const { data: allGoals } = useGoals();
   const { data: activity } = useStreamActivity(streamId!);
+  const { data: knowledgeBundle } = useStreamKnowledge(streamId);
 
   if (streamsLoading) return <TaskListSkeleton count={4} />;
 
@@ -154,6 +161,41 @@ export function StreamDetail({ area }: { area: "work" | "personal" }) {
         streamId={stream.id}
         placeholder={`Add task to ${stream.name}…`}
       />
+
+      {area === "work" && (
+        <Card className="border-primary/15 bg-blue-50/40">
+          <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <BookOpenText className="h-5 w-5" aria-hidden />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold text-foreground">Stream Knowledge</h2>
+                  <Badge variant="neutral">v{knowledgeBundle?.knowledge?.version ?? 0}</Badge>
+                  {(knowledgeBundle?.pendingUpdates.length ?? 0) > 0 && (
+                    <Badge variant="warning">{knowledgeBundle?.pendingUpdates.length} pending</Badge>
+                  )}
+                </div>
+                <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
+                  {knowledgeBundle?.knowledge?.summary ||
+                    "Single source of truth for stream context, constraints, decisions, and agent instructions."}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Last updated {formatKnowledgeDate(knowledgeBundle?.knowledge?.updatedAt)}
+                </p>
+              </div>
+            </div>
+            <Link
+              to={`${base}/${streamId}/knowledge`}
+              className="inline-flex shrink-0 items-center justify-center gap-1 rounded-2xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
+            >
+              Read knowledge
+              <ArrowRight className="h-4 w-4" aria-hidden />
+            </Link>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         <StatCard icon={CircleDot} label="Active" value={stats.active} />

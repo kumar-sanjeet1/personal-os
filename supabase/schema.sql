@@ -268,6 +268,61 @@ create table workspace_events (
   created_at timestamptz not null default now()
 );
 
+create table stream_knowledge (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id),
+  stream_id uuid not null references streams(id) on delete cascade,
+  title text not null default 'Stream Knowledge',
+  summary text not null default '',
+  body_md text not null default '',
+  version integer not null default 1,
+  source source_channel not null default 'system',
+  created_by_user_id uuid references auth.users(id),
+  updated_by_user_id uuid references auth.users(id),
+  updated_by_agent_key text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (owner_id, stream_id)
+);
+
+create table stream_knowledge_update_proposals (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id),
+  stream_id uuid not null references streams(id) on delete cascade,
+  knowledge_id uuid references stream_knowledge(id) on delete cascade,
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  patch_md text not null,
+  reason text not null,
+  source source_channel not null default 'mcp',
+  source_task_id uuid references tasks(id) on delete set null,
+  source_proposal_id uuid references workspace_proposals(id) on delete set null,
+  author_user_id uuid references auth.users(id),
+  author_agent_key text,
+  decided_by_user_id uuid references auth.users(id),
+  decided_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table stream_knowledge_events (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users(id),
+  stream_id uuid not null references streams(id) on delete cascade,
+  knowledge_id uuid references stream_knowledge(id) on delete cascade,
+  update_proposal_id uuid references stream_knowledge_update_proposals(id) on delete set null,
+  event_type text not null,
+  note text,
+  patch_md text,
+  before_version integer,
+  after_version integer,
+  source source_channel not null default 'system',
+  source_task_id uuid references tasks(id) on delete set null,
+  source_proposal_id uuid references workspace_proposals(id) on delete set null,
+  author_user_id uuid references auth.users(id),
+  author_agent_key text,
+  created_at timestamptz not null default now()
+);
+
 alter table areas enable row level security;
 alter table streams enable row level security;
 alter table people enable row level security;
@@ -287,6 +342,9 @@ alter table workspace_proposals enable row level security;
 alter table workspace_proposal_items enable row level security;
 alter table workspace_comments enable row level security;
 alter table workspace_events enable row level security;
+alter table stream_knowledge enable row level security;
+alter table stream_knowledge_update_proposals enable row level security;
+alter table stream_knowledge_events enable row level security;
 
 do $$
 declare
@@ -296,7 +354,8 @@ begin
     'areas', 'streams', 'people', 'projects', 'goals', 'milestones', 'tasks',
     'habits', 'habit_logs', 'notes', 'decisions', 'task_events', 'reviews', 'brain_proposals',
     'coach_notifications', 'workspace_proposals', 'workspace_proposal_items',
-    'workspace_comments', 'workspace_events'
+    'workspace_comments', 'workspace_events', 'stream_knowledge',
+    'stream_knowledge_update_proposals', 'stream_knowledge_events'
   ]
   loop
     execute format(
@@ -318,3 +377,7 @@ create index workspace_proposals_source_agent_idx on workspace_proposals (owner_
 create index workspace_items_proposal_idx on workspace_proposal_items (proposal_id, sort_order, created_at);
 create index workspace_comments_proposal_idx on workspace_comments (proposal_id, created_at);
 create index workspace_events_proposal_idx on workspace_events (proposal_id, created_at);
+create index stream_knowledge_owner_stream_idx on stream_knowledge (owner_id, stream_id);
+create index stream_knowledge_updated_idx on stream_knowledge (owner_id, updated_at desc);
+create index stream_knowledge_updates_stream_status_idx on stream_knowledge_update_proposals (owner_id, stream_id, status, updated_at desc);
+create index stream_knowledge_events_stream_created_idx on stream_knowledge_events (owner_id, stream_id, created_at desc);
