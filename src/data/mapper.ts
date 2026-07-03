@@ -302,6 +302,8 @@ export function dbWorkspaceCommentToUi(row: WorkspaceCommentRow): WorkspaceComme
     proposalId: row.proposal_id,
     authorUserId: row.author_user_id,
     authorAgentKey: row.author_agent_key,
+    authorName: row.author_name,
+    authorRole: row.author_role,
     body: row.body,
     source: row.source,
     createdAt: row.created_at,
@@ -315,6 +317,11 @@ export function dbWorkspaceEventToUi(row: WorkspaceEventRow): WorkspaceEvent {
     eventType: row.event_type,
     note: row.note,
     source: row.source,
+    actorUserId: row.actor_user_id,
+    actorAgentKey: row.actor_agent_key,
+    actorName: row.actor_name,
+    actorRole: row.actor_role,
+    actorSource: row.actor_source,
     createdAt: row.created_at,
   };
 }
@@ -386,6 +393,8 @@ export function dbStreamKnowledgeUpdateProposalToUi(
     sourceProposalId: row.source_proposal_id,
     authorUserId: row.author_user_id,
     authorAgentKey: row.author_agent_key,
+    authorName: row.author_name,
+    authorRole: row.author_role,
     decidedByUserId: row.decided_by_user_id,
     decidedAt: row.decided_at,
     createdAt: row.created_at,
@@ -409,6 +418,8 @@ export function dbStreamKnowledgeEventToUi(row: StreamKnowledgeEventRow): Stream
     sourceProposalId: row.source_proposal_id,
     authorUserId: row.author_user_id,
     authorAgentKey: row.author_agent_key,
+    authorName: row.author_name,
+    authorRole: row.author_role,
     createdAt: row.created_at,
   };
 }
@@ -453,6 +464,11 @@ export function dbEventToUi(row: TaskEventRow): TaskEvent {
     eventType: row.event_type,
     note: row.note,
     source: row.source,
+    actorUserId: row.actor_user_id,
+    actorAgentKey: row.actor_agent_key,
+    actorName: row.actor_name,
+    actorRole: row.actor_role,
+    actorSource: row.actor_source,
     createdAt: row.created_at,
   };
 }
@@ -538,6 +554,11 @@ export function dbGoalPlanRevisionToUi(row: GoalPlanRevisionRow): GoalPlanRevisi
     contentMd: row.content_md,
     note: row.note,
     source: row.source,
+    actorUserId: row.actor_user_id,
+    actorAgentKey: row.actor_agent_key,
+    actorName: row.actor_name,
+    actorRole: row.actor_role,
+    actorSource: row.actor_source,
     createdAt: row.created_at,
   };
 }

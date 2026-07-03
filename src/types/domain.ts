@@ -21,6 +21,16 @@ export type TaskPriority = "High" | "Medium" | "Low";
 export type TaskArea = "Work" | "Personal";
 export type TaskAction = "complete" | "postpone" | "skip" | "blocked" | "note";
 
+export type ActorSource = "pwa" | "pwa_chat" | "mcp" | "external_api" | "import" | "system";
+
+export type AuditActor = {
+  actorUserId?: string | null;
+  actorAgentKey?: string | null;
+  actorName?: string | null;
+  actorRole?: string | null;
+  actorSource?: ActorSource | string | null;
+};
+
 export type Task = {
   id: string;
   title: string;
@@ -112,6 +122,8 @@ export type WorkspaceComment = {
   proposalId: string;
   authorUserId: string | null;
   authorAgentKey: string | null;
+  authorName: string | null;
+  authorRole: string | null;
   body: string;
   source: string;
   createdAt: string;
@@ -123,6 +135,11 @@ export type WorkspaceEvent = {
   eventType: string;
   note: string | null;
   source: string;
+  actorUserId?: string | null;
+  actorAgentKey?: string | null;
+  actorName?: string | null;
+  actorRole?: string | null;
+  actorSource?: string | null;
   createdAt: string;
 };
 
@@ -183,6 +200,8 @@ export type StreamKnowledgeUpdateProposal = {
   sourceProposalId: string | null;
   authorUserId: string | null;
   authorAgentKey: string | null;
+  authorName: string | null;
+  authorRole: string | null;
   decidedByUserId: string | null;
   decidedAt: string | null;
   createdAt: string;
@@ -204,6 +223,8 @@ export type StreamKnowledgeEvent = {
   sourceProposalId: string | null;
   authorUserId: string | null;
   authorAgentKey: string | null;
+  authorName: string | null;
+  authorRole: string | null;
   createdAt: string;
 };
 
@@ -247,6 +268,11 @@ export type TaskEvent = {
   eventType: string;
   note: string | null;
   source: string;
+  actorUserId?: string | null;
+  actorAgentKey?: string | null;
+  actorName?: string | null;
+  actorRole?: string | null;
+  actorSource?: string | null;
   createdAt: string;
 };
 
@@ -361,6 +387,11 @@ export interface ProjectActivityItem {
   eventType: string;
   note: string | null;
   createdAt: string;
+  actorUserId?: string | null;
+  actorAgentKey?: string | null;
+  actorName?: string | null;
+  actorRole?: string | null;
+  actorSource?: string | null;
 }
 
 // --- goal plans (GP feature) -------------------------------------------------
@@ -379,6 +410,11 @@ export interface GoalPlanRevision {
   contentMd: string;
   note: string | null;
   source: string;
+  actorUserId: string | null;
+  actorAgentKey: string | null;
+  actorName: string | null;
+  actorRole: string | null;
+  actorSource: string | null;
   createdAt: string;
 }
 

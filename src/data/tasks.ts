@@ -18,6 +18,7 @@ import {
   demoAddTaskNote,
   demoCreateTask,
 } from "@/data/demo";
+import { eventActorInsert } from "@/lib/actor";
 
 /** Embed related names so the UI can render without extra round-trips. */
 const TASK_SELECT = `
@@ -163,6 +164,7 @@ async function appendTaskEvent(taskId: string, ownerId: string, event: TaskEvent
     before_value: (event.before ?? null) as never,
     after_value: (event.after ?? null) as never,
     source: event.source ?? "pwa",
+    ...eventActorInsert(event.actor, event.source ?? "pwa"),
   });
   if (error) throw new Error(error.message);
 }
@@ -195,20 +197,20 @@ export async function mutateTask(
   return dbTaskToUi(row);
 }
 
-export function completeTask(id: string, note?: string): Promise<Task> {
-  return mutateTask(id, { status: "done" }, { eventType: "completed", note, after: { status: "done" } });
+export function completeTask(id: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
+  return mutateTask(id, { status: "done" }, { eventType: "completed", note, after: { status: "done" }, actor });
 }
 
-export function blockTask(id: string, note?: string): Promise<Task> {
-  return mutateTask(id, { status: "blocked" }, { eventType: "blocked", note, after: { status: "blocked" } });
+export function blockTask(id: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
+  return mutateTask(id, { status: "blocked" }, { eventType: "blocked", note, after: { status: "blocked" }, actor });
 }
 
-export function skipTask(id: string, note?: string): Promise<Task> {
-  return mutateTask(id, { status: "skipped" }, { eventType: "skipped", note, after: { status: "skipped" } });
+export function skipTask(id: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
+  return mutateTask(id, { status: "skipped" }, { eventType: "skipped", note, after: { status: "skipped" }, actor });
 }
 
-export function rescheduleTask(id: string, dueAt: string, note?: string): Promise<Task> {
-  return mutateTask(id, { due_at: dueAt }, { eventType: "rescheduled", note, after: { due_at: dueAt }, source: "pwa_chat" });
+export function rescheduleTask(id: string, dueAt: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
+  return mutateTask(id, { due_at: dueAt }, { eventType: "rescheduled", note, after: { due_at: dueAt }, source: "pwa_chat", actor });
 }
 
 export function updateTaskFields(
@@ -222,6 +224,7 @@ export function updateTaskFields(
     assigneeId?: string | null;
   },
   note?: string,
+  actor?: TaskEventPayload["actor"],
 ): Promise<Task> {
   const patch: TaskUpdate = {};
   if (changes.title !== undefined && changes.title !== null) patch.title = changes.title;
@@ -230,16 +233,16 @@ export function updateTaskFields(
   if (changes.dueAt !== undefined) patch.due_at = changes.dueAt;
   if (changes.effortMinutes !== undefined) patch.effort_minutes = changes.effortMinutes;
   if (changes.assigneeId !== undefined) patch.assignee_id = changes.assigneeId;
-  return mutateTask(id, patch, { eventType: "updated", note, after: patch as Record<string, unknown>, source: "pwa_chat" });
+  return mutateTask(id, patch, { eventType: "updated", note, after: patch as Record<string, unknown>, source: "pwa_chat", actor });
 }
 
 /** Note-only action: no status change, just an audit event. */
-export async function addTaskNote(id: string, ownerId: string, note: string): Promise<void> {
+export async function addTaskNote(id: string, ownerId: string, note: string, actor?: TaskEventPayload["actor"]): Promise<void> {
   if (DEMO) return demoAddTaskNote(id, note);
-  await appendTaskEvent(id, ownerId, { eventType: "note_added", note });
+  await appendTaskEvent(id, ownerId, { eventType: "note_added", note, actor });
 }
 
-export async function createTask(ownerId: string, payload: CapturePayload): Promise<Task> {
+export async function createTask(ownerId: string, payload: CapturePayload, actor?: TaskEventPayload["actor"]): Promise<Task> {
   if (DEMO) return demoCreateTask(payload);
   const streamId =
     payload.streamId ??
@@ -269,7 +272,7 @@ export async function createTask(ownerId: string, payload: CapturePayload): Prom
 
   const row = data as TaskRowJoined;
   try {
-    await appendTaskEvent(row.id, ownerId, { eventType: "created", source: "pwa_chat" });
+    await appendTaskEvent(row.id, ownerId, { eventType: "created", source: "pwa_chat", actor });
   } catch (err) {
     console.error("task_events append failed (non-fatal):", err);
   }

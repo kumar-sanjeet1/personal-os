@@ -1,6 +1,7 @@
 import { Activity } from "lucide-react";
 
 import { EmptyState } from "@/components/shared/EmptyState";
+import { attributionLabel } from "@/lib/actor";
 import { formatDue } from "@/lib/dateUtils";
 import type { ProjectActivityItem } from "@/types/domain";
 
@@ -25,6 +26,8 @@ export function ActivityTimeline({ items }: { items: ProjectActivityItem[] }) {
             <span className="truncate font-medium text-foreground">{item.taskTitle}</span>
             <span aria-hidden className="opacity-40">→</span>
             <span className="shrink-0">{item.eventType}</span>
+            <span aria-hidden className="opacity-40">·</span>
+            <span className="shrink-0">{attributionLabel(item, item.actorSource)}</span>
           </div>
           {item.note && (
             <p className="pl-4 text-xs text-muted-foreground">{item.note}</p>

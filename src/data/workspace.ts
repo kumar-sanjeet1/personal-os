@@ -4,6 +4,7 @@ import type {
   WorkspaceProposalStatus,
   WorkspaceProposalItem,
   Task,
+  AuditActor,
 } from "@/types/domain";
 import type {
   WorkspaceProposalInsert,
@@ -12,6 +13,7 @@ import type {
   SourceChannel,
 } from "@/types/database";
 import { dbWorkspaceProposalToUi, dbTaskToUi, uiPriorityToDb, type TaskRowJoined } from "@/data/mapper";
+import { authorInsert, eventActorInsert } from "@/lib/actor";
 
 const WORKSPACE_TASK_SELECT = `
   *,
@@ -107,6 +109,7 @@ async function appendWorkspaceEvent(
   note?: string | null,
   source: SourceChannel = "pwa",
   after?: Record<string, unknown>,
+  actor?: AuditActor | null,
 ) {
   const { error } = await supabase.from("workspace_events").insert({
     owner_id: ownerId,
@@ -115,6 +118,7 @@ async function appendWorkspaceEvent(
     note: note ?? null,
     after_value: (after ?? null) as never,
     source,
+    ...eventActorInsert(actor, source),
   });
   if (error) console.error("workspace_events append failed (non-fatal):", error.message);
 }
@@ -122,6 +126,7 @@ async function appendWorkspaceEvent(
 export async function createWorkspaceProposal(
   ownerId: string,
   input: WorkspaceProposalInput,
+  actor?: AuditActor | null,
 ): Promise<WorkspaceProposal> {
   const row: WorkspaceProposalInsert = {
     owner_id: ownerId,
@@ -164,7 +169,7 @@ export async function createWorkspaceProposal(
     const { error: itemError } = await supabase.from("workspace_proposal_items").insert(items);
     if (itemError) throw new Error(`Failed to create proposal items: ${itemError.message}`);
   }
-  await appendWorkspaceEvent(ownerId, data.id, "created", "Workspace proposal created", input.sourceChannel ?? "mcp");
+  await appendWorkspaceEvent(ownerId, data.id, "created", "Workspace proposal created", input.sourceChannel ?? "mcp", undefined, actor);
   const proposal = await loadProposal(data.id);
   if (!proposal) throw new Error("Workspace proposal disappeared after creation.");
   return proposal;
@@ -177,17 +182,19 @@ export async function addWorkspaceComment(
   authorUserId?: string | null,
   authorAgentKey?: string | null,
   source: SourceChannel = "pwa",
+  actor?: AuditActor | null,
 ): Promise<WorkspaceProposal> {
   const { error } = await supabase.from("workspace_comments").insert({
     owner_id: ownerId,
     proposal_id: proposalId,
     author_user_id: authorUserId ?? null,
     author_agent_key: authorAgentKey ?? null,
+    ...authorInsert(actor),
     body: body.trim(),
     source,
   });
   if (error) throw new Error(`Failed to add workspace comment: ${error.message}`);
-  await appendWorkspaceEvent(ownerId, proposalId, "commented", body.trim(), source);
+  await appendWorkspaceEvent(ownerId, proposalId, "commented", body.trim(), source, undefined, actor);
   await supabase
     .from("workspace_proposals")
     .update({ updated_at: new Date().toISOString() })
@@ -202,6 +209,7 @@ export async function updateWorkspaceProposalStatus(
   proposalId: string,
   status: WorkspaceProposalStatus,
   note?: string,
+  actor?: AuditActor | null,
 ): Promise<WorkspaceProposal> {
   const now = new Date().toISOString();
   const patch: WorkspaceProposalUpdate = { status, updated_at: now };
@@ -210,7 +218,7 @@ export async function updateWorkspaceProposalStatus(
   if (status === "converted") patch.converted_at = now;
   const { error } = await supabase.from("workspace_proposals").update(patch).eq("id", proposalId);
   if (error) throw new Error(`Failed to update workspace proposal: ${error.message}`);
-  await appendWorkspaceEvent(ownerId, proposalId, status, note ?? `Status changed to ${status}`);
+  await appendWorkspaceEvent(ownerId, proposalId, status, note ?? `Status changed to ${status}`, "pwa", undefined, actor);
   const proposal = await loadProposal(proposalId);
   if (!proposal) throw new Error("Workspace proposal not found after status update.");
   return proposal;
@@ -238,6 +246,7 @@ export async function convertWorkspaceItemsToTasks(
   ownerId: string,
   proposalId: string,
   itemIds: string[],
+  actor?: AuditActor | null,
 ): Promise<{ proposal: WorkspaceProposal; tasks: Task[] }> {
   const proposal = await loadProposal(proposalId);
   if (!proposal) throw new Error("Workspace proposal not found.");
@@ -277,6 +286,7 @@ export async function convertWorkspaceItemsToTasks(
       note: `Created from workspace proposal: ${proposal.title}`,
       after_value: { proposalId, itemId: item.id } as never,
       source: "pwa",
+      ...eventActorInsert(actor, "pwa"),
     });
 
     const now = new Date().toISOString();
@@ -293,9 +303,15 @@ export async function convertWorkspaceItemsToTasks(
     .update({ status: "converted", converted_at: now, updated_at: now })
     .eq("id", proposalId);
   if (statusError) throw new Error(`Failed to mark proposal converted: ${statusError.message}`);
-  await appendWorkspaceEvent(ownerId, proposalId, "converted", `Converted ${created.length} item(s) into tasks.`, "pwa", {
-    taskIds: created.map((task) => task.id),
-  });
+  await appendWorkspaceEvent(
+    ownerId,
+    proposalId,
+    "converted",
+    `Converted ${created.length} item(s) into tasks.`,
+    "pwa",
+    { taskIds: created.map((task) => task.id) },
+    actor,
+  );
   const updated = await loadProposal(proposalId);
   if (!updated) throw new Error("Workspace proposal not found after conversion.");
   return { proposal: updated, tasks: created };

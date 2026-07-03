@@ -1,4 +1,5 @@
 import type { TaskAction, TaskArea, TaskPriority } from "@/types/domain";
+import type { AuditActor } from "@/types/domain";
 import type { SourceChannel } from "@/types/database";
 
 /** Payload for appending a task_events row alongside a task mutation. */
@@ -9,6 +10,7 @@ export type TaskEventPayload = {
   after?: Record<string, unknown> | null;
   /** Defaults to 'pwa' when omitted. */
   source?: SourceChannel;
+  actor?: AuditActor | null;
 };
 
 /** What the in-sheet action form submits. */

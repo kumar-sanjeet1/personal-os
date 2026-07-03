@@ -1,8 +1,9 @@
 import { supabase } from "@/lib/supabase";
-import type { GoalPlan, GoalPlanRevision } from "@/types/domain";
+import type { AuditActor, GoalPlan, GoalPlanRevision } from "@/types/domain";
 import { dbGoalPlanToUi, dbGoalPlanRevisionToUi } from "@/data/mapper";
-import type { GoalPlanRow, GoalPlanRevisionRow } from "@/types/database";
+import type { GoalPlanRow, GoalPlanRevisionRow, SourceChannel } from "@/types/database";
 import { DEMO } from "@/data/demo";
+import { eventActorInsert } from "@/lib/actor";
 
 export async function fetchGoalPlan(goalId: string): Promise<GoalPlan | null> {
   if (DEMO) return null;
@@ -31,7 +32,8 @@ export async function upsertGoalPlan(
   goalId: string,
   contentMd: string,
   note?: string | null,
-  source = "pwa",
+  source: SourceChannel = "pwa",
+  actor?: AuditActor | null,
 ): Promise<GoalPlan> {
   if (DEMO) {
     const now = new Date().toISOString();
@@ -70,6 +72,7 @@ export async function upsertGoalPlan(
       content_md: contentMd,
       note: note ?? null,
       source,
+      ...eventActorInsert(actor, source),
     });
     if (revErr) throw new Error(revErr.message);
   } catch (err) {

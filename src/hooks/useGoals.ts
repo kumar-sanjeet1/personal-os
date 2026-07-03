@@ -19,15 +19,21 @@ export function useProjectGoals(projectId: string) {
 
 export function useCreateGoal() {
   const qc = useQueryClient();
-  const { ownerId, canWrite } = useWorkspaceOwnerId();
+  const session = useWorkspaceOwnerId();
 
   return useMutation({
     mutationFn: async (payload: GoalCapturePayload) => {
+      const { ownerId, canWrite } = session;
       if (!ownerId) throw new Error("You must be signed in to create a goal.");
       if (!canWrite) throw new Error("You only have viewer access to this Orbit workspace.");
       const goal = await createGoal(ownerId, payload);
       if (payload.planMd?.trim()) {
-        await upsertGoalPlan(ownerId, goal.id, payload.planMd.trim(), "Created from Orbit Brain draft");
+        await upsertGoalPlan(ownerId, goal.id, payload.planMd.trim(), "Created from Orbit Brain draft", "pwa_chat", {
+          actorUserId: session.currentUserId,
+          actorName: session.displayName,
+          actorRole: session.role,
+          actorSource: "pwa_chat",
+        });
       }
       return goal;
     },

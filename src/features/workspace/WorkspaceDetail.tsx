@@ -32,6 +32,7 @@ import {
   useWorkspaceProposal,
 } from "@/hooks/useWorkspace";
 import { cn } from "@/lib/utils";
+import { attributionLabel } from "@/lib/actor";
 import type { WorkspaceProposal, WorkspaceProposalItem, WorkspaceProposalStatus } from "@/types/domain";
 
 function formatDate(value: string | null) {
@@ -457,13 +458,15 @@ function DiscussionPanel({ proposal }: { proposal: WorkspaceProposal }) {
 }
 
 function actorLabel(comment: WorkspaceProposal["comments"][number]) {
+  if (comment.authorName) return comment.authorName;
   if (comment.authorAgentKey) return comment.authorAgentKey;
-  if (comment.authorUserId) return "Admin";
+  if (comment.authorUserId) return "TripzOS user";
   return comment.source;
 }
 
 function sourceLabel(source: string) {
   if (source === "pwa") return "TripzOS app";
+  if (source === "pwa_chat") return "Brain chat";
   if (source === "mcp") return "MCP";
   return source.replace(/_/g, " ");
 }
@@ -492,7 +495,7 @@ function CommentCard({ comment }: { comment: WorkspaceProposal["comments"][numbe
               <p className="text-[11px] text-muted-foreground">{sourceLabel(comment.source)} · {formatDate(comment.createdAt)}</p>
             </div>
           </div>
-          <Badge variant={comment.authorAgentKey ? "primary" : "neutral"}>{comment.authorAgentKey ? "Agent" : "Admin"}</Badge>
+          <Badge variant={comment.authorAgentKey ? "primary" : "neutral"}>{comment.authorRole || (comment.authorAgentKey ? "Agent" : "User")}</Badge>
         </div>
         <p className="text-sm leading-relaxed text-muted-foreground">{comment.body}</p>
       </CardContent>
@@ -511,6 +514,7 @@ function EventCard({ event }: { event: WorkspaceProposal["events"][number] }) {
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs font-semibold capitalize text-foreground">{eventTitle(event.eventType)}</p>
             <Badge variant="neutral">{sourceLabel(event.source)}</Badge>
+            <span className="text-[11px] text-muted-foreground">{attributionLabel(event, event.source)}</span>
             <span className="text-[11px] text-muted-foreground">{formatDate(event.createdAt)}</span>
           </div>
           {event.note && <p className="text-sm leading-relaxed text-muted-foreground">{event.note}</p>}

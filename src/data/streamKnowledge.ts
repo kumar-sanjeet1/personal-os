@@ -17,7 +17,9 @@ import type {
   StreamKnowledgeBundle,
   StreamKnowledgeEvent,
   StreamKnowledgeUpdateProposal,
+  AuditActor,
 } from "@/types/domain";
+import { authorInsert } from "@/lib/actor";
 
 export function defaultStreamKnowledgeBody(streamName: string) {
   return `# ${streamName} Stream Knowledge
@@ -110,6 +112,7 @@ export async function initializeStreamKnowledge(
   ownerId: string,
   stream: Stream,
   userId?: string | null,
+  actor?: AuditActor | null,
 ): Promise<StreamKnowledgeBundle> {
   const existing = await loadKnowledge(stream.id);
   if (existing) return fetchStreamKnowledgeBundle(stream.id);
@@ -137,6 +140,7 @@ export async function initializeStreamKnowledge(
     after_version: 1,
     source: "pwa",
     author_user_id: userId ?? null,
+    ...authorInsert(actor),
   });
   return fetchStreamKnowledgeBundle(stream.id);
 }
@@ -147,6 +151,7 @@ export async function saveStreamKnowledge(
   bodyMd: string,
   summary?: string,
   userId?: string | null,
+  actor?: AuditActor | null,
 ): Promise<StreamKnowledgeBundle> {
   const existing = await loadKnowledge(stream.id);
   const now = new Date().toISOString();
@@ -176,6 +181,7 @@ export async function saveStreamKnowledge(
       after_version: 1,
       source: "pwa",
       author_user_id: userId ?? null,
+      ...authorInsert(actor),
     });
   } else {
     const nextVersion = existing.version + 1;
@@ -204,6 +210,7 @@ export async function saveStreamKnowledge(
       after_version: nextVersion,
       source: "pwa",
       author_user_id: userId ?? null,
+      ...authorInsert(actor),
     });
   }
   return fetchStreamKnowledgeBundle(stream.id);
@@ -216,6 +223,7 @@ export async function proposeStreamKnowledgeUpdate(
   reason: string,
   userId?: string | null,
   source: SourceChannel = "pwa",
+  actor?: AuditActor | null,
 ): Promise<StreamKnowledgeBundle> {
   const knowledge = await loadKnowledge(streamId);
   const proposal: StreamKnowledgeUpdateProposalInsert = {
@@ -226,6 +234,7 @@ export async function proposeStreamKnowledgeUpdate(
     reason: reason.trim(),
     source,
     author_user_id: userId ?? null,
+    ...authorInsert(actor),
   };
   const { data, error } = await supabase
     .from("stream_knowledge_update_proposals")
@@ -243,6 +252,7 @@ export async function proposeStreamKnowledgeUpdate(
     patch_md: patchMd.trim(),
     source,
     author_user_id: userId ?? null,
+    ...authorInsert(actor),
   });
   return fetchStreamKnowledgeBundle(streamId);
 }
@@ -252,6 +262,7 @@ export async function decideStreamKnowledgeUpdate(
   updateId: string,
   decision: "approved" | "rejected",
   userId?: string | null,
+  actor?: AuditActor | null,
 ): Promise<StreamKnowledgeBundle> {
   const { data: proposal, error: proposalError } = await supabase
     .from("stream_knowledge_update_proposals")
@@ -287,6 +298,7 @@ export async function decideStreamKnowledgeUpdate(
       patch_md: proposal.patch_md,
       source: "pwa",
       author_user_id: userId ?? null,
+      ...authorInsert(actor),
     });
     return fetchStreamKnowledgeBundle(proposal.stream_id);
   }
@@ -333,9 +345,9 @@ export async function decideStreamKnowledgeUpdate(
     patch_md: proposal.patch_md,
     before_version: knowledge?.version ?? null,
     after_version: nextVersion,
-    source: "pwa",
-    author_user_id: userId ?? null,
-  });
+      source: "pwa",
+      author_user_id: userId ?? null,
+      ...authorInsert(actor),
+    });
   return fetchStreamKnowledgeBundle(proposal.stream_id);
 }
-

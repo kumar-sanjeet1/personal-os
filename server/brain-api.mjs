@@ -758,7 +758,7 @@ function supabaseRepo() {
     return {};
   }
 
-  async function sbEvent(taskId, ownerId, eventType, note, before, after, source) {
+  async function sbEvent(taskId, ownerId, eventType, note, before, after, source, actor = null) {
     const { error } = await supabase.from("task_events").insert({
       task_id: taskId,
       owner_id: ownerId,
@@ -767,6 +767,7 @@ function supabaseRepo() {
       before_value: before ?? null,
       after_value: after ?? null,
       source: safeSource(source),
+      ...eventActorFields(actor, source),
     });
     if (error) {
       if (STRICT_AUDIT) throw new Error(`Audit event failed: ${error.message}`);
@@ -810,7 +811,7 @@ function supabaseRepo() {
     return data || [];
   }
 
-  async function createTask(input, source) {
+  async function createTask(input, source, actor = null) {
     const ownerId = await getOwnerId();
     const warnings = [];
     const dueAt = normalizeDueAt(input.due_at ?? input.due_date);
@@ -838,12 +839,12 @@ function supabaseRepo() {
       .single();
     if (error) throw new Error(error.message);
     const task = sbRowToTask(data);
-    await sbEvent(task.id, ownerId, "created", input.note || "Task created", null, task, source);
+    await sbEvent(task.id, ownerId, "created", input.note || "Task created", null, task, source, actor);
     if (warnings.length) task.warnings = warnings;
     return task;
   }
 
-  async function updateTask(id, changes = {}, note, source) {
+  async function updateTask(id, changes = {}, note, source, actor = null) {
     // Service-role bypasses RLS, so scope every mutation to the owner explicitly.
     const ownerId = await getOwnerId();
     const { data: beforeRow } = await bounded(tasksSelect().eq("id", id).eq("owner_id", ownerId)).maybeSingle();
@@ -886,7 +887,7 @@ function supabaseRepo() {
     if (error) throw new Error(error.message);
     if (!data) return null;
     const after = sbRowToTask(data);
-    await sbEvent(id, ownerId, eventType || "updated", note ?? changeNote ?? "Task updated", before, after, source);
+    await sbEvent(id, ownerId, eventType || "updated", note ?? changeNote ?? "Task updated", before, after, source, actor);
     if (warnings.length) after.warnings = warnings;
     return after;
   }
@@ -1125,7 +1126,7 @@ function supabaseRepo() {
     return data || null;
   }
 
-  async function capture(raw, source) {
+  async function capture(raw, source, actor = null) {
     const text = String(raw || "").trim();
     const lower = text.toLowerCase();
     const related = await searchTasks(text);
@@ -1158,6 +1159,7 @@ function supabaseRepo() {
         note: `Captured: ${text}`,
       },
       source,
+      actor,
     );
     return { action: "task_created", task, parsed };
   }
@@ -1255,19 +1257,20 @@ function supabaseRepo() {
     return { agent, tasks: (data || []).map(sbRowToTask) };
   }
 
-  async function assignTaskToAgent(taskId, agentKey, note, source) {
+  async function assignTaskToAgent(taskId, agentKey, note, source, actor = null) {
     const agent = await resolveAgent(agentKey);
     const task = await updateTask(
       taskId,
       { assignee_id: agent.id, event_type: "assigned_to_agent" },
       note || `Assigned to ${agent.name}`,
       source,
+      actor,
     );
     if (!task) throw new Error(`Task not found: ${taskId}`);
     return { agent, task };
   }
 
-  async function agentUpdateTask(taskId, agentKey, input = {}, source) {
+  async function agentUpdateTask(taskId, agentKey, input = {}, source, actor = null) {
     const agent = await resolveAgent(agentKey);
     const ownerId = await getOwnerId();
     const statusUpdate = await supabase
@@ -1285,6 +1288,7 @@ function supabaseRepo() {
       },
       input.note || input.summary || `${agent.name} updated progress.`,
       source,
+      actor,
     );
     if (!task) throw new Error(`Task not found: ${taskId}`);
     return { agent: { ...agent, status: input.agentStatus || "working" }, task };
@@ -1321,7 +1325,7 @@ function supabaseRepo() {
     return { ...normalizePersonRow(data), status: nextStatus, last_seen_at: new Date().toISOString() };
   }
 
-  async function workspaceEvent(ownerId, proposalId, eventType, note, source, after = null) {
+  async function workspaceEvent(ownerId, proposalId, eventType, note, source, after = null, actor = null) {
     const { error } = await supabase.from("workspace_events").insert({
       owner_id: ownerId,
       proposal_id: proposalId,
@@ -1329,6 +1333,7 @@ function supabaseRepo() {
       note: note ?? null,
       after_value: after,
       source: safeSource(source),
+      ...eventActorFields(actor, source),
     });
     if (error) {
       if (STRICT_AUDIT) throw new Error(`Workspace event failed: ${error.message}`);
@@ -1376,7 +1381,7 @@ function supabaseRepo() {
     return lower === "high" || lower === "low" ? lower : "medium";
   }
 
-  async function workspaceCreateProposal(input = {}, source = "mcp") {
+  async function workspaceCreateProposal(input = {}, source = "mcp", actor = null) {
     const ownerId = await getOwnerId();
     const streamId = input.stream_id || input.streamId || null;
     let metadata = input.metadata && typeof input.metadata === "object" ? input.metadata : {};
@@ -1432,26 +1437,30 @@ function supabaseRepo() {
       })));
       if (itemError) throw new Error(itemError.message);
     }
-    await workspaceEvent(ownerId, data.id, "created", "Workspace proposal created", source);
+    await workspaceEvent(ownerId, data.id, "created", "Workspace proposal created", source, null, actor);
     return workspaceGetProposal(data.id);
   }
 
-  async function workspaceAddComment(id, body, authorAgentKey, source = "mcp") {
+  async function workspaceAddComment(id, body, authorAgentKey, source = "mcp", actor = null) {
     const ownerId = await getOwnerId();
+    const author = authorActorFields({
+      ...(actor || {}),
+      agent_key: authorAgentKey || actorAgentKey(actor),
+    });
     const { error } = await supabase.from("workspace_comments").insert({
       owner_id: ownerId,
       proposal_id: id,
-      author_agent_key: authorAgentKey || null,
+      ...author,
       body: String(body || "").trim(),
       source: safeSource(source),
     });
     if (error) throw new Error(error.message);
     await supabase.from("workspace_proposals").update({ updated_at: new Date().toISOString() }).eq("id", id).eq("owner_id", ownerId);
-    await workspaceEvent(ownerId, id, "commented", body, source);
+    await workspaceEvent(ownerId, id, "commented", body, source, null, actor);
     return workspaceGetProposal(id);
   }
 
-  async function workspaceUpdateProposal(id, changes = {}, source = "mcp") {
+  async function workspaceUpdateProposal(id, changes = {}, source = "mcp", actor = null) {
     const ownerId = await getOwnerId();
     const current = await workspaceGetProposal(id);
     if (!current) return null;
@@ -1497,11 +1506,11 @@ function supabaseRepo() {
       })));
       if (itemError) throw new Error(itemError.message);
     }
-    await workspaceEvent(ownerId, id, "updated", changes.note || "Workspace proposal updated", source, patch);
+    await workspaceEvent(ownerId, id, "updated", changes.note || "Workspace proposal updated", source, patch, actor);
     return workspaceGetProposal(id);
   }
 
-  async function workspaceSetStatus(id, status, note, source = "mcp") {
+  async function workspaceSetStatus(id, status, note, source = "mcp", actor = null) {
     const valid = ["needs_review", "discussing", "approved", "rejected", "converted"];
     if (!valid.includes(status)) throw new Error(`Invalid workspace status "${status}".`);
     const ownerId = await getOwnerId();
@@ -1511,7 +1520,7 @@ function supabaseRepo() {
     if (status === "converted") patch.converted_at = patch.updated_at;
     const { error } = await supabase.from("workspace_proposals").update(patch).eq("id", id).eq("owner_id", ownerId);
     if (error) throw new Error(error.message);
-    await workspaceEvent(ownerId, id, status, note || `Status changed to ${status}`, source);
+    await workspaceEvent(ownerId, id, status, note || `Status changed to ${status}`, source, null, actor);
     return workspaceGetProposal(id);
   }
 
@@ -1526,7 +1535,7 @@ function supabaseRepo() {
     }
   }
 
-  async function workspaceConvertItems(id, itemIds = [], source = "mcp") {
+  async function workspaceConvertItems(id, itemIds = [], source = "mcp", actor = null) {
     const ownerId = await getOwnerId();
     const proposal = await workspaceGetProposal(id);
     if (!proposal) return null;
@@ -1557,7 +1566,7 @@ function supabaseRepo() {
       if (error) throw new Error(error.message);
       const task = sbRowToTask(data);
       tasks.push(task);
-      await sbEvent(task.id, ownerId, "workspace_converted", `Created from workspace proposal: ${proposal.title}`, null, { proposal_id: id, item_id: item.id }, source);
+      await sbEvent(task.id, ownerId, "workspace_converted", `Created from workspace proposal: ${proposal.title}`, null, { proposal_id: id, item_id: item.id }, source, actor);
       const nowIso = new Date().toISOString();
       const { error: itemError } = await supabase
         .from("workspace_proposal_items")
@@ -1566,7 +1575,7 @@ function supabaseRepo() {
         .eq("owner_id", ownerId);
       if (itemError) throw new Error(itemError.message);
     }
-    await workspaceSetStatus(id, "converted", `Converted ${tasks.length} item(s) into tasks.`, source);
+    await workspaceSetStatus(id, "converted", `Converted ${tasks.length} item(s) into tasks.`, source, actor);
     return { proposal: await workspaceGetProposal(id), tasks };
   }
 
@@ -1586,6 +1595,8 @@ function supabaseRepo() {
       source_proposal_id: input.source_proposal_id || null,
       author_user_id: input.author_user_id || null,
       author_agent_key: input.author_agent_key || null,
+      author_name: input.author_name || null,
+      author_role: input.author_role || null,
     });
     if (error) {
       if (STRICT_AUDIT) throw new Error(`Stream knowledge event failed: ${error.message}`);
@@ -1701,7 +1712,7 @@ function supabaseRepo() {
     }));
   }
 
-  async function proposeStreamKnowledgeUpdate(input = {}, source = "mcp") {
+  async function proposeStreamKnowledgeUpdate(input = {}, source = "mcp", actor = null) {
     const streamId = input.stream_id || input.streamId;
     const patchMd = String(input.patch_md || input.patchMd || "").trim();
     const reason = String(input.reason || "").trim();
@@ -1710,6 +1721,10 @@ function supabaseRepo() {
     if (!reason) throw new Error("reason is required.");
     const ownerId = await getOwnerId();
     const knowledge = await ensureStreamKnowledge(streamId, source);
+    const author = authorActorFields({
+      ...(actor || {}),
+      agent_key: input.author_agent_key || input.authorAgentKey || actorAgentKey(actor),
+    });
     const { data, error } = await supabase
       .from("stream_knowledge_update_proposals")
       .insert({
@@ -1721,7 +1736,7 @@ function supabaseRepo() {
         source: safeSource(source),
         source_task_id: input.source_task_id || input.sourceTaskId || null,
         source_proposal_id: input.source_proposal_id || input.sourceProposalId || null,
-        author_agent_key: input.author_agent_key || input.authorAgentKey || null,
+        ...author,
       })
       .select("*")
       .single();
@@ -1736,12 +1751,12 @@ function supabaseRepo() {
       source,
       source_task_id: input.source_task_id || input.sourceTaskId || null,
       source_proposal_id: input.source_proposal_id || input.sourceProposalId || null,
-      author_agent_key: input.author_agent_key || input.authorAgentKey || null,
+      ...author,
     });
     return data;
   }
 
-  async function decideStreamKnowledgeUpdate(updateId, decision, source = "mcp") {
+  async function decideStreamKnowledgeUpdate(updateId, decision, source = "mcp", actor = null) {
     if (!["approved", "rejected"].includes(decision)) throw new Error("decision must be approved or rejected.");
     const ownerId = await getOwnerId();
     const { data: proposal, error: proposalError } = await supabase
@@ -1758,7 +1773,7 @@ function supabaseRepo() {
     const nowIso = new Date().toISOString();
     const { error: statusError } = await supabase
       .from("stream_knowledge_update_proposals")
-      .update({ status: decision, decided_at: nowIso, updated_at: nowIso })
+      .update({ status: decision, decided_by_user_id: actor?.user_id || null, decided_at: nowIso, updated_at: nowIso })
       .eq("id", updateId)
       .eq("owner_id", ownerId);
     if (statusError) throw new Error(statusError.message);
@@ -1774,7 +1789,10 @@ function supabaseRepo() {
         source,
         source_task_id: proposal.source_task_id,
         source_proposal_id: proposal.source_proposal_id,
-        author_agent_key: proposal.author_agent_key,
+        author_user_id: actor?.user_id || null,
+        author_agent_key: actorAgentKey(actor) || proposal.author_agent_key,
+        author_name: readableActorName(actor) || proposal.author_name,
+        author_role: actor?.role || proposal.author_role,
       });
       return getStreamKnowledge(proposal.stream_id);
     }
@@ -1788,7 +1806,8 @@ function supabaseRepo() {
         summary: summarizeKnowledge(nextBody),
         version: nextVersion,
         source: safeSource(source),
-        updated_by_agent_key: proposal.author_agent_key || null,
+        updated_by_user_id: actor?.user_id || null,
+        updated_by_agent_key: actorAgentKey(actor) || proposal.author_agent_key || null,
         updated_at: nowIso,
       })
       .eq("id", knowledge.id)
@@ -1806,7 +1825,10 @@ function supabaseRepo() {
       source,
       source_task_id: proposal.source_task_id,
       source_proposal_id: proposal.source_proposal_id,
-      author_agent_key: proposal.author_agent_key,
+      author_user_id: actor?.user_id || null,
+      author_agent_key: actorAgentKey(actor) || proposal.author_agent_key,
+      author_name: readableActorName(actor) || proposal.author_name,
+      author_role: actor?.role || proposal.author_role,
     });
     return getStreamKnowledge(proposal.stream_id);
   }
@@ -1846,7 +1868,7 @@ function supabaseRepo() {
     return data || null;   // { ..., content_md } or null
   }
 
-  async function upsertGoalPlan(goalId, content, note, source) {
+  async function upsertGoalPlan(goalId, content, note, source, actor = null) {
     const ownerId = await getOwnerId();
     // verify the goal exists & is owned
     const { data: goal, error: gErr } = await supabase.from("goals")
@@ -1863,6 +1885,7 @@ function supabaseRepo() {
       const { error: rErr } = await supabase.from("goal_plan_revisions").insert({
         owner_id: ownerId, goal_plan_id: plan.id, goal_id: goalId,
         content_md: plan.content_md, note: note ?? null, source: safeSource(source),
+        ...eventActorFields(actor, source),
       });
       if (rErr) { if (STRICT_AUDIT) throw new Error(`revision insert failed: ${rErr.message}`); else console.error("goal_plan_revisions insert failed (non-fatal):", rErr.message); }
     } catch (e) { if (STRICT_AUDIT) throw e; }
@@ -1973,6 +1996,40 @@ function constantTimeTokenEqual(a, b) {
   const left = Buffer.from(String(a || ""));
   const right = Buffer.from(String(b || ""));
   return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function readableActorName(actor) {
+  const raw = String(actor?.name || actor?.agent_key || "").trim();
+  if (!raw) return null;
+  if (String(actor?.role || "").toLowerCase() === "agent") return raw;
+  return raw
+    .replace(/[-_.]+/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function actorAgentKey(actor) {
+  if (actor?.agent_key) return actor.agent_key;
+  return String(actor?.role || "").toLowerCase() === "agent" ? actor?.name || null : null;
+}
+
+function eventActorFields(actor, source = "mcp") {
+  return {
+    actor_user_id: actor?.user_id || null,
+    actor_agent_key: actorAgentKey(actor),
+    actor_name: readableActorName(actor),
+    actor_role: actor?.role || null,
+    actor_source: safeSource(source),
+  };
+}
+
+function authorActorFields(actor) {
+  if (!actor) return {};
+  return {
+    author_user_id: actor?.user_id || null,
+    author_agent_key: actorAgentKey(actor),
+    author_name: readableActorName(actor),
+    author_role: actor?.role || null,
+  };
 }
 
 function originAllowed(req) {
@@ -2363,7 +2420,7 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
   if (name === "brain_get_timeline") return repo.getTimeline(args.task_id);
   if (name === "brain_get_goals") return repo.getGoals(args.scope);
   if (name === "brain_update_goal") {
-    const result = await repo.updateGoal(args.goal_id, args.changes || {}, args.note, "mcp");
+    const result = await repo.updateGoal(args.goal_id, args.changes || {}, args.note, "mcp", actor);
     if (!result) throw new Error(`brain_update_goal: goal "${args.goal_id}" not found`);
     return result;
   }
@@ -2376,19 +2433,19 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
   if (name === "brain_get_week") return repo.getWeek(args.date);
   if (name === "brain_get_stream_knowledge") return repo.getStreamKnowledge(args.stream_id);
   if (name === "brain_search_stream_knowledge") return repo.searchStreamKnowledge(args.query || "", args.stream_id || null);
-  if (name === "brain_propose_stream_knowledge_update") return repo.proposeStreamKnowledgeUpdate(args, "mcp");
+  if (name === "brain_propose_stream_knowledge_update") return repo.proposeStreamKnowledgeUpdate(args, "mcp", actor);
   if (name === "brain_approve_stream_knowledge_update") {
-    const result = await repo.decideStreamKnowledgeUpdate(args.update_id, "approved", "mcp");
+    const result = await repo.decideStreamKnowledgeUpdate(args.update_id, "approved", "mcp", actor);
     if (!result) throw new Error(`brain_approve_stream_knowledge_update: update "${args.update_id}" not found`);
     return result;
   }
   if (name === "brain_reject_stream_knowledge_update") {
-    const result = await repo.decideStreamKnowledgeUpdate(args.update_id, "rejected", "mcp");
+    const result = await repo.decideStreamKnowledgeUpdate(args.update_id, "rejected", "mcp", actor);
     if (!result) throw new Error(`brain_reject_stream_knowledge_update: update "${args.update_id}" not found`);
     return result;
   }
-  if (name === "brain_capture") return repo.capture(args.raw_message || "", "mcp");
-  if (name === "brain_record_event") return repo.updateTask(args.task_id, args.changes || {}, args.note, "mcp");
+  if (name === "brain_capture") return repo.capture(args.raw_message || "", "mcp", actor);
+  if (name === "brain_record_event") return repo.updateTask(args.task_id, args.changes || {}, args.note, "mcp", actor);
   if (name === "brain_delete_task") {
     const result = await repo.deleteTask(args.task_id);
     if (!result) throw new Error(`brain_delete_task: task "${args.task_id}" not found`);
@@ -2398,18 +2455,18 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
   if (name === "brain_approve_proposal") return repo.decideProposal(args.proposal_id, args.decision);
   if (name === "brain_prepare_weekly_review") return repo.prepareWeeklyReview(args.date);
   if (name === "brain_get_plan") return repo.getGoalPlan(args.goal_id);
-  if (name === "brain_update_plan") return repo.upsertGoalPlan(args.goal_id, args.content, args.note, "mcp");
+  if (name === "brain_update_plan") return repo.upsertGoalPlan(args.goal_id, args.content, args.note, "mcp", actor);
   if (name === "brain_get_agents") return repo.getAgents();
   if (name === "brain_get_agent") return repo.getAgent(args.agent_key);
   if (name === "brain_get_agent_tasks") return repo.getAgentTasks(args.agent_key, args.status || "active");
-  if (name === "brain_assign_task") return repo.assignTaskToAgent(args.task_id, args.agent_key, args.note, "mcp");
+  if (name === "brain_assign_task") return repo.assignTaskToAgent(args.task_id, args.agent_key, args.note, "mcp", actor);
   if (name === "brain_agent_start_task") {
     return repo.agentUpdateTask(args.task_id, args.agent_key, {
       status: "progress",
       eventType: "agent_started",
       note: args.note || "Agent started work.",
       agentStatus: "working",
-    }, "mcp");
+    }, "mcp", actor);
   }
   if (name === "brain_agent_update_task") {
     return repo.agentUpdateTask(args.task_id, args.agent_key, {
@@ -2418,7 +2475,7 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
       eventType: "agent_progress",
       note: args.note,
       agentStatus: "working",
-    }, "mcp");
+    }, "mcp", actor);
   }
   if (name === "brain_agent_complete_task") {
     const artifacts = Array.isArray(args.artifacts) && args.artifacts.length
@@ -2429,7 +2486,7 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
       eventType: "agent_completed",
       summary: `${args.summary}${artifacts}`,
       agentStatus: "idle",
-    }, "mcp");
+    }, "mcp", actor);
   }
   if (name === "brain_agent_block_task") {
     return repo.agentUpdateTask(args.task_id, args.agent_key, {
@@ -2437,10 +2494,10 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
       eventType: "agent_blocked",
       note: args.reason,
       agentStatus: "blocked",
-    }, "mcp");
+    }, "mcp", actor);
   }
   if (name === "brain_agent_checkin") return repo.agentCheckin(args.agent_key, args.status, args.note);
-  if (name === "workspace_create_proposal") return repo.workspaceCreateProposal(args, "mcp");
+  if (name === "workspace_create_proposal") return repo.workspaceCreateProposal(args, "mcp", actor);
   if (name === "workspace_get_proposals") return repo.workspaceGetProposals(args.status);
   if (name === "workspace_get_proposal") {
     const result = await repo.workspaceGetProposal(args.proposal_id);
@@ -2448,19 +2505,19 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
     return result;
   }
   if (name === "workspace_add_comment") {
-    const result = await repo.workspaceAddComment(args.proposal_id, args.body, args.author_agent_key, "mcp");
+    const result = await repo.workspaceAddComment(args.proposal_id, args.body, args.author_agent_key, "mcp", actor);
     if (!result) throw new Error(`workspace_add_comment: proposal "${args.proposal_id}" not found`);
     return result;
   }
   if (name === "workspace_update_proposal") {
-    const result = await repo.workspaceUpdateProposal(args.proposal_id, { ...(args.changes || {}), note: args.note }, "mcp");
+    const result = await repo.workspaceUpdateProposal(args.proposal_id, { ...(args.changes || {}), note: args.note }, "mcp", actor);
     if (!result) throw new Error(`workspace_update_proposal: proposal "${args.proposal_id}" not found`);
     return result;
   }
-  if (name === "workspace_request_revision") return repo.workspaceSetStatus(args.proposal_id, "discussing", args.note, "mcp");
-  if (name === "workspace_approve_proposal") return repo.workspaceSetStatus(args.proposal_id, "approved", args.note, "mcp");
-  if (name === "workspace_convert_items_to_tasks") return repo.workspaceConvertItems(args.proposal_id, args.item_ids || [], "mcp");
-  if (name === "workspace_reject_proposal") return repo.workspaceSetStatus(args.proposal_id, "rejected", args.note, "mcp");
+  if (name === "workspace_request_revision") return repo.workspaceSetStatus(args.proposal_id, "discussing", args.note, "mcp", actor);
+  if (name === "workspace_approve_proposal") return repo.workspaceSetStatus(args.proposal_id, "approved", args.note, "mcp", actor);
+  if (name === "workspace_convert_items_to_tasks") return repo.workspaceConvertItems(args.proposal_id, args.item_ids || [], "mcp", actor);
+  if (name === "workspace_reject_proposal") return repo.workspaceSetStatus(args.proposal_id, "rejected", args.note, "mcp", actor);
   throw new Error(`Unknown MCP tool: ${name}`);
 }
 
@@ -3863,14 +3920,14 @@ const server = createServer(async (req, res) => {
     const auth = authContext(req);
     if (!auth.ok) return send(res, 401, { error: "Unauthorized" });
     if (req.method === "GET" && url.pathname === "/api/tasks") return send(res, 200, { tasks: await repo.listTasks() });
-    if (req.method === "POST" && url.pathname === "/api/tasks") return send(res, 201, { task: await repo.createTask(await json(req)) });
+    if (req.method === "POST" && url.pathname === "/api/tasks") return send(res, 201, { task: await repo.createTask(await json(req), "external_api", auth.actor) });
     if (req.method === "POST" && url.pathname === "/api/brain/context") {
       const body = await json(req);
       return send(res, 200, await repo.context(body.query || "", body.depth));
     }
     if (req.method === "POST" && url.pathname === "/api/brain/chat") {
       const body = await json(req);
-      return send(res, 200, await repo.capture(body.message || "", body.source_channel || "pwa_chat"));
+      return send(res, 200, await repo.capture(body.message || "", body.source_channel || "pwa_chat", auth.actor));
     }
     // --- Brain AI (Phase 6C): Claude-backed structured drafts ---------------
     if (req.method === "POST" && url.pathname === "/api/brain/ai-sdk-chat") return aiSdkRoute(req, res);
@@ -3882,7 +3939,7 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { proposals: await repo.workspaceGetProposals(url.searchParams.get("status") || undefined) });
     }
     if (req.method === "POST" && url.pathname === "/api/workspace/proposals") {
-      return send(res, 201, { proposal: await repo.workspaceCreateProposal(await json(req), "external_api") });
+      return send(res, 201, { proposal: await repo.workspaceCreateProposal(await json(req), "external_api", auth.actor) });
     }
     const workspaceMatch = url.pathname.match(/^\/api\/workspace\/proposals\/([^/]+)$/);
     if (req.method === "GET" && workspaceMatch) {
@@ -3890,25 +3947,25 @@ const server = createServer(async (req, res) => {
       return proposal ? send(res, 200, { proposal }) : send(res, 404, { error: "Workspace proposal not found" });
     }
     if (req.method === "PATCH" && workspaceMatch) {
-      const proposal = await repo.workspaceUpdateProposal(workspaceMatch[1], await json(req), "external_api");
+      const proposal = await repo.workspaceUpdateProposal(workspaceMatch[1], await json(req), "external_api", auth.actor);
       return proposal ? send(res, 200, { proposal }) : send(res, 404, { error: "Workspace proposal not found" });
     }
     const workspaceCommentMatch = url.pathname.match(/^\/api\/workspace\/proposals\/([^/]+)\/comments$/);
     if (req.method === "POST" && workspaceCommentMatch) {
       const body = await json(req);
-      const proposal = await repo.workspaceAddComment(workspaceCommentMatch[1], body.body, body.author_agent_key, "external_api");
+      const proposal = await repo.workspaceAddComment(workspaceCommentMatch[1], body.body, body.author_agent_key, "external_api", auth.actor);
       return proposal ? send(res, 201, { proposal }) : send(res, 404, { error: "Workspace proposal not found" });
     }
     const workspaceStatusMatch = url.pathname.match(/^\/api\/workspace\/proposals\/([^/]+)\/status$/);
     if (req.method === "POST" && workspaceStatusMatch) {
       const body = await json(req);
-      const proposal = await repo.workspaceSetStatus(workspaceStatusMatch[1], body.status, body.note, "external_api");
+      const proposal = await repo.workspaceSetStatus(workspaceStatusMatch[1], body.status, body.note, "external_api", auth.actor);
       return proposal ? send(res, 200, { proposal }) : send(res, 404, { error: "Workspace proposal not found" });
     }
     const workspaceConvertMatch = url.pathname.match(/^\/api\/workspace\/proposals\/([^/]+)\/convert$/);
     if (req.method === "POST" && workspaceConvertMatch) {
       const body = await json(req);
-      const result = await repo.workspaceConvertItems(workspaceConvertMatch[1], body.item_ids || [], "external_api");
+      const result = await repo.workspaceConvertItems(workspaceConvertMatch[1], body.item_ids || [], "external_api", auth.actor);
       return result ? send(res, 200, result) : send(res, 404, { error: "Workspace proposal not found" });
     }
     if (req.method === "POST" && url.pathname === "/api/proposals") return send(res, 201, { proposal: await repo.createProposal(await json(req)) });
@@ -3919,7 +3976,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "PATCH" && taskMatch) {
       const body = await json(req);
-      const task = await repo.updateTask(taskMatch[1], body, body.note, "external_api");
+      const task = await repo.updateTask(taskMatch[1], body, body.note, "external_api", auth.actor);
       return task ? send(res, 200, { task }) : send(res, 404, { error: "Task not found" });
     }
     if (req.method === "DELETE" && taskMatch) {

@@ -15,6 +15,7 @@ import { ContextBrainButton } from "@/features/assistant/ContextBrainButton";
 import { defaultStreamKnowledgeBody } from "@/data/streamKnowledge";
 import { useOrbitSession } from "@/hooks/useOrbitSession";
 import { useStreams } from "@/hooks/useStreams";
+import { attributionLabel } from "@/lib/actor";
 import {
   useDecideStreamKnowledgeUpdate,
   useInitializeStreamKnowledge,
@@ -31,6 +32,7 @@ function formatDate(value?: string | null) {
 
 function sourceLabel(source: string) {
   if (source === "pwa") return "TripzOS app";
+  if (source === "pwa_chat") return "Brain chat";
   if (source === "mcp") return "MCP";
   if (source === "external_api") return "External API";
   return source.replace(/_/g, " ");
@@ -257,7 +259,8 @@ function PendingUpdates({
               <CardContent className="space-y-3 p-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="warning">Pending</Badge>
-                  <Badge variant={update.authorAgentKey ? "primary" : "neutral"}>{update.authorAgentKey ?? "Admin"}</Badge>
+                  <Badge variant={update.authorAgentKey ? "primary" : "neutral"}>{update.authorName ?? update.authorAgentKey ?? "TripzOS user"}</Badge>
+                  {update.authorRole && <Badge variant="neutral">{update.authorRole}</Badge>}
                   <span className="text-xs text-muted-foreground">{sourceLabel(update.source)} - {formatDate(update.createdAt)}</span>
                 </div>
                 <p className="text-sm font-medium text-foreground">{update.reason}</p>
@@ -341,7 +344,12 @@ function KnowledgeHistory({ events }: { events: StreamKnowledgeEvent[] }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-semibold text-foreground">{eventLabel(event.eventType)}</p>
                   <Badge variant="neutral">{sourceLabel(event.source)}</Badge>
-                  {event.authorAgentKey && <Badge variant="primary">{event.authorAgentKey}</Badge>}
+                  <span className="text-[11px] text-muted-foreground">{attributionLabel({
+                    actorName: event.authorName,
+                    actorAgentKey: event.authorAgentKey,
+                    actorUserId: event.authorUserId,
+                    actorSource: event.source,
+                  }, event.source)}</span>
                   <span className="text-[11px] text-muted-foreground">{formatDate(event.createdAt)}</span>
                 </div>
                 {event.note && <p className="text-sm leading-relaxed text-muted-foreground">{event.note}</p>}

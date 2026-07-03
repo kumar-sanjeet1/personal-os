@@ -7,7 +7,7 @@ import {
   proposeStreamKnowledgeUpdate,
   saveStreamKnowledge,
 } from "@/data/streamKnowledge";
-import type { Stream } from "@/types/domain";
+import type { AuditActor, Stream } from "@/types/domain";
 import { useAuth } from "@/hooks/useAuth";
 import { useOrbitSession, useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
 
@@ -30,17 +30,23 @@ function useKnowledgeActor() {
   const { ownerId, isLoading } = useWorkspaceOwnerId();
   const role = orbit.data?.role ?? "owner";
   const canAdminKnowledge = Boolean(orbit.data?.isWorkspaceOwner || role === "owner" || role === "admin");
-  return { user, ownerId: ownerId ?? user?.id ?? null, canAdminKnowledge, isLoading };
+  const actor: AuditActor = {
+    actorUserId: user?.id ?? null,
+    actorName: orbit.data?.displayName ?? user?.email ?? "TripzOS user",
+    actorRole: role,
+    actorSource: "pwa",
+  };
+  return { user, ownerId: ownerId ?? user?.id ?? null, canAdminKnowledge, isLoading, actor };
 }
 
 export function useInitializeStreamKnowledge(stream: Stream) {
   const qc = useQueryClient();
-  const { user, ownerId, canAdminKnowledge } = useKnowledgeActor();
+  const { user, ownerId, canAdminKnowledge, actor } = useKnowledgeActor();
   return useMutation({
     mutationFn: () => {
       if (!user || !ownerId) throw new Error("You must be signed in.");
       if (!canAdminKnowledge) throw new Error("Only workspace admins can initialize stream knowledge.");
-      return initializeStreamKnowledge(ownerId, stream, user.id);
+      return initializeStreamKnowledge(ownerId, stream, user.id, actor);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: streamKnowledgeKeys.all });
@@ -51,12 +57,12 @@ export function useInitializeStreamKnowledge(stream: Stream) {
 
 export function useSaveStreamKnowledge(stream: Stream) {
   const qc = useQueryClient();
-  const { user, ownerId, canAdminKnowledge } = useKnowledgeActor();
+  const { user, ownerId, canAdminKnowledge, actor } = useKnowledgeActor();
   return useMutation({
     mutationFn: ({ bodyMd, summary }: { bodyMd: string; summary?: string }) => {
       if (!user || !ownerId) throw new Error("You must be signed in.");
       if (!canAdminKnowledge) throw new Error("Only workspace admins can edit stream knowledge.");
-      return saveStreamKnowledge(ownerId, stream, bodyMd, summary, user.id);
+      return saveStreamKnowledge(ownerId, stream, bodyMd, summary, user.id, actor);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: streamKnowledgeKeys.all });
@@ -67,12 +73,12 @@ export function useSaveStreamKnowledge(stream: Stream) {
 
 export function useProposeStreamKnowledgeUpdate(streamId: string) {
   const qc = useQueryClient();
-  const { user, ownerId, canAdminKnowledge } = useKnowledgeActor();
+  const { user, ownerId, canAdminKnowledge, actor } = useKnowledgeActor();
   return useMutation({
     mutationFn: ({ patchMd, reason }: { patchMd: string; reason: string }) => {
       if (!user || !ownerId) throw new Error("You must be signed in.");
       if (!canAdminKnowledge) throw new Error("Only workspace admins can suggest stream knowledge updates from the app.");
-      return proposeStreamKnowledgeUpdate(ownerId, streamId, patchMd, reason, user.id, "pwa");
+      return proposeStreamKnowledgeUpdate(ownerId, streamId, patchMd, reason, user.id, "pwa", actor);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: streamKnowledgeKeys.all });
@@ -83,12 +89,12 @@ export function useProposeStreamKnowledgeUpdate(streamId: string) {
 
 export function useDecideStreamKnowledgeUpdate(streamId: string) {
   const qc = useQueryClient();
-  const { user, ownerId, canAdminKnowledge } = useKnowledgeActor();
+  const { user, ownerId, canAdminKnowledge, actor } = useKnowledgeActor();
   return useMutation({
     mutationFn: ({ updateId, decision }: { updateId: string; decision: "approved" | "rejected" }) => {
       if (!user || !ownerId) throw new Error("You must be signed in.");
       if (!canAdminKnowledge) throw new Error("Only workspace admins can approve stream knowledge updates.");
-      return decideStreamKnowledgeUpdate(ownerId, updateId, decision, user.id);
+      return decideStreamKnowledgeUpdate(ownerId, updateId, decision, user.id, actor);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: streamKnowledgeKeys.all });

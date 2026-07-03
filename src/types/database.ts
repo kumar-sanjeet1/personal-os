@@ -108,9 +108,9 @@ export interface Database {
         Relationships: [];
       };
       task_events: {
-        Row: { id: string; owner_id: string; task_id: string; event_type: string; note: string | null; before_value: Json | null; after_value: Json | null; source: SourceChannel; created_at: string };
-        Insert: { id?: string; owner_id: string; task_id: string; event_type: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; created_at?: string };
-        Update: { id?: string; owner_id?: string; task_id?: string; event_type?: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; created_at?: string };
+        Row: { id: string; owner_id: string; task_id: string; event_type: string; note: string | null; before_value: Json | null; after_value: Json | null; source: SourceChannel; actor_user_id: string | null; actor_agent_key: string | null; actor_name: string | null; actor_role: string | null; actor_source: SourceChannel | null; created_at: string };
+        Insert: { id?: string; owner_id: string; task_id: string; event_type: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; actor_user_id?: string | null; actor_agent_key?: string | null; actor_name?: string | null; actor_role?: string | null; actor_source?: SourceChannel | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; task_id?: string; event_type?: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; actor_user_id?: string | null; actor_agent_key?: string | null; actor_name?: string | null; actor_role?: string | null; actor_source?: SourceChannel | null; created_at?: string };
         Relationships: [];
       };
       reviews: {
@@ -138,15 +138,15 @@ export interface Database {
         Relationships: [];
       };
       workspace_comments: {
-        Row: { id: string; owner_id: string; proposal_id: string; author_user_id: string | null; author_agent_key: string | null; body: string; source: SourceChannel; created_at: string };
-        Insert: { id?: string; owner_id: string; proposal_id: string; author_user_id?: string | null; author_agent_key?: string | null; body: string; source?: SourceChannel; created_at?: string };
-        Update: { id?: string; owner_id?: string; proposal_id?: string; author_user_id?: string | null; author_agent_key?: string | null; body?: string; source?: SourceChannel; created_at?: string };
+        Row: { id: string; owner_id: string; proposal_id: string; author_user_id: string | null; author_agent_key: string | null; author_name: string | null; author_role: string | null; body: string; source: SourceChannel; created_at: string };
+        Insert: { id?: string; owner_id: string; proposal_id: string; author_user_id?: string | null; author_agent_key?: string | null; author_name?: string | null; author_role?: string | null; body: string; source?: SourceChannel; created_at?: string };
+        Update: { id?: string; owner_id?: string; proposal_id?: string; author_user_id?: string | null; author_agent_key?: string | null; author_name?: string | null; author_role?: string | null; body?: string; source?: SourceChannel; created_at?: string };
         Relationships: [];
       };
       workspace_events: {
-        Row: { id: string; owner_id: string; proposal_id: string; event_type: string; note: string | null; before_value: Json | null; after_value: Json | null; source: SourceChannel; created_at: string };
-        Insert: { id?: string; owner_id: string; proposal_id: string; event_type: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; created_at?: string };
-        Update: { id?: string; owner_id?: string; proposal_id?: string; event_type?: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; created_at?: string };
+        Row: { id: string; owner_id: string; proposal_id: string; event_type: string; note: string | null; before_value: Json | null; after_value: Json | null; source: SourceChannel; actor_user_id: string | null; actor_agent_key: string | null; actor_name: string | null; actor_role: string | null; actor_source: SourceChannel | null; created_at: string };
+        Insert: { id?: string; owner_id: string; proposal_id: string; event_type: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; actor_user_id?: string | null; actor_agent_key?: string | null; actor_name?: string | null; actor_role?: string | null; actor_source?: SourceChannel | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; proposal_id?: string; event_type?: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; actor_user_id?: string | null; actor_agent_key?: string | null; actor_name?: string | null; actor_role?: string | null; actor_source?: SourceChannel | null; created_at?: string };
         Relationships: [];
       };
       stream_knowledge: {
@@ -156,15 +156,15 @@ export interface Database {
         Relationships: [];
       };
       stream_knowledge_update_proposals: {
-        Row: { id: string; owner_id: string; stream_id: string; knowledge_id: string | null; status: "pending" | "approved" | "rejected"; patch_md: string; reason: string; source: SourceChannel; source_task_id: string | null; source_proposal_id: string | null; author_user_id: string | null; author_agent_key: string | null; decided_by_user_id: string | null; decided_at: string | null; created_at: string; updated_at: string };
-        Insert: { id?: string; owner_id: string; stream_id: string; knowledge_id?: string | null; status?: "pending" | "approved" | "rejected"; patch_md: string; reason: string; source?: SourceChannel; source_task_id?: string | null; source_proposal_id?: string | null; author_user_id?: string | null; author_agent_key?: string | null; decided_by_user_id?: string | null; decided_at?: string | null; created_at?: string; updated_at?: string };
-        Update: { id?: string; owner_id?: string; stream_id?: string; knowledge_id?: string | null; status?: "pending" | "approved" | "rejected"; patch_md?: string; reason?: string; source?: SourceChannel; source_task_id?: string | null; source_proposal_id?: string | null; author_user_id?: string | null; author_agent_key?: string | null; decided_by_user_id?: string | null; decided_at?: string | null; created_at?: string; updated_at?: string };
+        Row: { id: string; owner_id: string; stream_id: string; knowledge_id: string | null; status: "pending" | "approved" | "rejected"; patch_md: string; reason: string; source: SourceChannel; source_task_id: string | null; source_proposal_id: string | null; author_user_id: string | null; author_agent_key: string | null; author_name: string | null; author_role: string | null; decided_by_user_id: string | null; decided_at: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; stream_id: string; knowledge_id?: string | null; status?: "pending" | "approved" | "rejected"; patch_md: string; reason: string; source?: SourceChannel; source_task_id?: string | null; source_proposal_id?: string | null; author_user_id?: string | null; author_agent_key?: string | null; author_name?: string | null; author_role?: string | null; decided_by_user_id?: string | null; decided_at?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; stream_id?: string; knowledge_id?: string | null; status?: "pending" | "approved" | "rejected"; patch_md?: string; reason?: string; source?: SourceChannel; source_task_id?: string | null; source_proposal_id?: string | null; author_user_id?: string | null; author_agent_key?: string | null; author_name?: string | null; author_role?: string | null; decided_by_user_id?: string | null; decided_at?: string | null; created_at?: string; updated_at?: string };
         Relationships: [];
       };
       stream_knowledge_events: {
-        Row: { id: string; owner_id: string; stream_id: string; knowledge_id: string | null; update_proposal_id: string | null; event_type: string; note: string | null; patch_md: string | null; before_version: number | null; after_version: number | null; source: SourceChannel; source_task_id: string | null; source_proposal_id: string | null; author_user_id: string | null; author_agent_key: string | null; created_at: string };
-        Insert: { id?: string; owner_id: string; stream_id: string; knowledge_id?: string | null; update_proposal_id?: string | null; event_type: string; note?: string | null; patch_md?: string | null; before_version?: number | null; after_version?: number | null; source?: SourceChannel; source_task_id?: string | null; source_proposal_id?: string | null; author_user_id?: string | null; author_agent_key?: string | null; created_at?: string };
-        Update: { id?: string; owner_id?: string; stream_id?: string; knowledge_id?: string | null; update_proposal_id?: string | null; event_type?: string; note?: string | null; patch_md?: string | null; before_version?: number | null; after_version?: number | null; source?: SourceChannel; source_task_id?: string | null; source_proposal_id?: string | null; author_user_id?: string | null; author_agent_key?: string | null; created_at?: string };
+        Row: { id: string; owner_id: string; stream_id: string; knowledge_id: string | null; update_proposal_id: string | null; event_type: string; note: string | null; patch_md: string | null; before_version: number | null; after_version: number | null; source: SourceChannel; source_task_id: string | null; source_proposal_id: string | null; author_user_id: string | null; author_agent_key: string | null; author_name: string | null; author_role: string | null; created_at: string };
+        Insert: { id?: string; owner_id: string; stream_id: string; knowledge_id?: string | null; update_proposal_id?: string | null; event_type: string; note?: string | null; patch_md?: string | null; before_version?: number | null; after_version?: number | null; source?: SourceChannel; source_task_id?: string | null; source_proposal_id?: string | null; author_user_id?: string | null; author_agent_key?: string | null; author_name?: string | null; author_role?: string | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; stream_id?: string; knowledge_id?: string | null; update_proposal_id?: string | null; event_type?: string; note?: string | null; patch_md?: string | null; before_version?: number | null; after_version?: number | null; source?: SourceChannel; source_task_id?: string | null; source_proposal_id?: string | null; author_user_id?: string | null; author_agent_key?: string | null; author_name?: string | null; author_role?: string | null; created_at?: string };
         Relationships: [];
       };
       coach_notifications: {
@@ -198,9 +198,9 @@ export interface Database {
         Relationships: [];
       };
       goal_plan_revisions: {
-        Row: { id: string; owner_id: string; goal_plan_id: string; goal_id: string; content_md: string; note: string | null; source: string; created_at: string };
-        Insert: { id?: string; owner_id: string; goal_plan_id: string; goal_id: string; content_md: string; note?: string | null; source?: string; created_at?: string };
-        Update: { id?: string; owner_id?: string; goal_plan_id?: string; goal_id?: string; content_md?: string; note?: string | null; source?: string; created_at?: string };
+        Row: { id: string; owner_id: string; goal_plan_id: string; goal_id: string; content_md: string; note: string | null; source: SourceChannel; actor_user_id: string | null; actor_agent_key: string | null; actor_name: string | null; actor_role: string | null; actor_source: SourceChannel | null; created_at: string };
+        Insert: { id?: string; owner_id: string; goal_plan_id: string; goal_id: string; content_md: string; note?: string | null; source?: SourceChannel; actor_user_id?: string | null; actor_agent_key?: string | null; actor_name?: string | null; actor_role?: string | null; actor_source?: SourceChannel | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; goal_plan_id?: string; goal_id?: string; content_md?: string; note?: string | null; source?: SourceChannel; actor_user_id?: string | null; actor_agent_key?: string | null; actor_name?: string | null; actor_role?: string | null; actor_source?: SourceChannel | null; created_at?: string };
         Relationships: [];
       };
     };

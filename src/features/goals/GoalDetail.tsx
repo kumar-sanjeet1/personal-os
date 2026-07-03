@@ -14,6 +14,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { ContextBrainButton } from "@/features/assistant/ContextBrainButton";
 import { formatDue } from "@/lib/dateUtils";
+import { attributionLabel } from "@/lib/actor";
 
 function sourceBadgeLabel(source: string): string {
   if (source === "pwa") return "You";
@@ -259,6 +260,9 @@ export function GoalDetail() {
                       <Badge variant="neutral" className="text-[10px]">
                         {sourceBadgeLabel(rev.source)}
                       </Badge>
+                      <span className="text-xs text-muted-foreground">
+                        {attributionLabel(rev, rev.source)}
+                      </span>
                       {rev.note && (
                         <span className="text-xs text-muted-foreground italic">{rev.note}</span>
                       )}

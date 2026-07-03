@@ -22,6 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { PRIORITY_STYLES } from "@/lib/tokens";
+import { attributionLabel } from "@/lib/actor";
 import type { ProposalChange, Task, TaskAction } from "@/types/domain";
 import { useUiStore } from "@/store/uiStore";
 import {
@@ -432,7 +433,7 @@ export function TaskDetailSheet() {
                             </div>
                             {ev.note && <p className="text-xs text-muted-foreground">{ev.note}</p>}
                             <div className="text-[11px] text-muted-foreground">
-                              {formatEventTime(ev.createdAt)} · {ev.source}
+                              {formatEventTime(ev.createdAt)} · {attributionLabel(ev, ev.source)}
                             </div>
                           </div>
                         </li>
