@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createUIMessageStream, pipeUIMessageStreamToResponse, streamText, tool, jsonSchema } from "ai";
@@ -12,6 +12,7 @@ const execFileAsync = promisify(execFile);
 const port = Number(process.env.BRAIN_PORT || 8787);
 const host = process.env.BRAIN_HOST || "127.0.0.1";
 const BRAIN_TOKEN = process.env.BRAIN_TOKEN || "";
+const BRAIN_ACCESS_TOKENS = parseAccessTokens(process.env.BRAIN_ACCESS_TOKENS || "", BRAIN_TOKEN);
 const BRAIN_ALLOWED_ORIGIN = process.env.BRAIN_ALLOWED_ORIGIN || "http://localhost:4173";
 const BRAIN_ALLOWED_ORIGINS = new Set(BRAIN_ALLOWED_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean));
 const MAX_BODY_BYTES = Number(process.env.BRAIN_MAX_BODY_BYTES || 1_048_576);
@@ -20,8 +21,8 @@ const OPENCLAW_CLI = process.env.OPENCLAW_CLI || "openclaw";
 const OPENCLAW_AGENT_TIMEOUT_MS = Number(process.env.OPENCLAW_AGENT_TIMEOUT_MS || 600_000);
 const OPENCLAW_AGENT_MAP = parseAgentMap(process.env.OPENCLAW_AGENT_MAP || "");
 
-if (!["127.0.0.1", "::1", "localhost"].includes(host) && !BRAIN_TOKEN) {
-  throw new Error("BRAIN_TOKEN is required when BRAIN_HOST is reachable beyond localhost.");
+if (!["127.0.0.1", "::1", "localhost"].includes(host) && !BRAIN_ACCESS_TOKENS.length) {
+  throw new Error("BRAIN_TOKEN or BRAIN_ACCESS_TOKENS is required when BRAIN_HOST is reachable beyond localhost.");
 }
 
 function parseAgentMap(raw) {
@@ -31,6 +32,50 @@ function parseAgentMap(raw) {
     if (tripzosKey && openclawId) map.set(tripzosKey, openclawId);
   }
   return map;
+}
+
+function parseAccessTokens(raw, legacyToken = "") {
+  const tokens = [];
+  if (legacyToken) tokens.push({ name: "legacy-admin", role: "admin", token: legacyToken });
+  const source = String(raw || "").trim();
+  if (!source) return tokens;
+
+  if (source.startsWith("[")) {
+    try {
+      for (const entry of JSON.parse(source)) {
+        if (!entry?.token) continue;
+        tokens.push({
+          name: String(entry.name || entry.key || `client-${tokens.length + 1}`),
+          role: normalizeAccessRole(entry.role),
+          token: String(entry.token),
+          user_id: entry.user_id || entry.userId || null,
+          agent_key: entry.agent_key || entry.agentKey || null,
+        });
+      }
+      return tokens;
+    } catch (error) {
+      throw new Error(`Invalid BRAIN_ACCESS_TOKENS JSON: ${error instanceof Error ? error.message : "parse failed"}`);
+    }
+  }
+
+  for (const part of source.split(",")) {
+    const [name, role, token, userId, agentKey] = part.split(":").map((value) => value?.trim());
+    if (!name || !token) continue;
+    tokens.push({
+      name,
+      role: normalizeAccessRole(role),
+      token,
+      user_id: userId || null,
+      agent_key: agentKey || null,
+    });
+  }
+  return tokens;
+}
+
+function normalizeAccessRole(role) {
+  const value = String(role || "team").trim().toLowerCase();
+  if (["admin", "team", "agent", "read"].includes(value)) return value;
+  return "team";
 }
 
 // Replace this in-memory repository with the Supabase queries documented in
@@ -1912,9 +1957,22 @@ async function json(req) {
 }
 
 function authorized(req) {
-  if (!BRAIN_TOKEN) return true;
+  return authContext(req).ok;
+}
+
+function authContext(req) {
+  if (!BRAIN_ACCESS_TOKENS.length) return { ok: true, actor: { name: "local-dev", role: "admin" } };
   const header = req.headers["authorization"] || "";
-  return header.replace(/^Bearer\s+/i, "") === BRAIN_TOKEN;
+  const token = String(header).replace(/^Bearer\s+/i, "").trim();
+  if (!token) return { ok: false, actor: null };
+  const actor = BRAIN_ACCESS_TOKENS.find((entry) => constantTimeTokenEqual(token, entry.token));
+  return actor ? { ok: true, actor } : { ok: false, actor: null };
+}
+
+function constantTimeTokenEqual(a, b) {
+  const left = Buffer.from(String(a || ""));
+  const right = Buffer.from(String(b || ""));
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 function originAllowed(req) {
@@ -2233,6 +2291,58 @@ function readResource(uri) {
   return rows.find((item) => item.id === id || item.period === id) || null;
 }
 
+const READ_TOOL_ROLES = ["admin", "team", "agent", "read"];
+const TEAM_MUTATION_ROLES = ["admin", "team"];
+const AGENT_MUTATION_ROLES = ["admin", "agent"];
+const COLLAB_MUTATION_ROLES = ["admin", "team", "agent"];
+const ADMIN_TOOL_ROLES = ["admin"];
+
+const TOOL_ACCESS = new Map(Object.entries({
+  brain_update_goal: TEAM_MUTATION_ROLES,
+  brain_delete_goal: ADMIN_TOOL_ROLES,
+  brain_propose_stream_knowledge_update: COLLAB_MUTATION_ROLES,
+  brain_approve_stream_knowledge_update: ADMIN_TOOL_ROLES,
+  brain_reject_stream_knowledge_update: ADMIN_TOOL_ROLES,
+  brain_capture: TEAM_MUTATION_ROLES,
+  brain_record_event: COLLAB_MUTATION_ROLES,
+  brain_delete_task: ADMIN_TOOL_ROLES,
+  brain_propose_reschedule: TEAM_MUTATION_ROLES,
+  brain_approve_proposal: ADMIN_TOOL_ROLES,
+  brain_update_plan: TEAM_MUTATION_ROLES,
+  brain_assign_task: TEAM_MUTATION_ROLES,
+  brain_agent_start_task: AGENT_MUTATION_ROLES,
+  brain_agent_update_task: AGENT_MUTATION_ROLES,
+  brain_agent_complete_task: AGENT_MUTATION_ROLES,
+  brain_agent_block_task: AGENT_MUTATION_ROLES,
+  brain_agent_checkin: AGENT_MUTATION_ROLES,
+  workspace_create_proposal: COLLAB_MUTATION_ROLES,
+  workspace_add_comment: COLLAB_MUTATION_ROLES,
+  workspace_update_proposal: COLLAB_MUTATION_ROLES,
+  workspace_request_revision: TEAM_MUTATION_ROLES,
+  workspace_approve_proposal: ADMIN_TOOL_ROLES,
+  workspace_convert_items_to_tasks: ADMIN_TOOL_ROLES,
+  workspace_reject_proposal: ADMIN_TOOL_ROLES,
+}));
+
+function ensureToolAccess(name, actor) {
+  const role = normalizeAccessRole(actor?.role || "read");
+  const allowedRoles = TOOL_ACCESS.get(name) || READ_TOOL_ROLES;
+  if (!allowedRoles.includes(role)) {
+    const actorName = actor?.name || "unknown-client";
+    throw new Error(`${name}: access denied for ${actorName} (${role})`);
+  }
+}
+
+function canUseTool(name, actor) {
+  const role = normalizeAccessRole(actor?.role || "read");
+  const allowedRoles = TOOL_ACCESS.get(name) || READ_TOOL_ROLES;
+  return allowedRoles.includes(role);
+}
+
+function visibleTools(actor) {
+  return toolDefinitions.filter((toolDef) => canUseTool(toolDef.name, actor));
+}
+
 /** Minimal required-arg validation against the declared tool schemas. */
 function validateToolArgs(name, args) {
   const def = toolDefinitions.find((t) => t.name === name);
@@ -2243,7 +2353,8 @@ function validateToolArgs(name, args) {
   }
 }
 
-async function callTool(name, args = {}) {
+async function callTool(name, args = {}, actor = { name: "local-dev", role: "admin" }) {
+  ensureToolAccess(name, actor);
   validateToolArgs(name, args);
   if (name === "brain_context") return repo.context(args.query || "", args.depth);
   if (name === "brain_search") return repo.searchTasks(args.query || "");
@@ -3702,7 +3813,7 @@ function mcpToolResult(value) {
   };
 }
 
-async function handleMcp(body) {
+async function handleMcp(body, actor = { name: "local-dev", role: "admin" }) {
   if (body.method === "initialize") {
     const requested = body.params?.protocolVersion;
     const protocolVersion = MCP_PROTOCOL_VERSIONS.includes(requested) ? requested : MCP_PROTOCOL_VERSIONS[0];
@@ -3710,15 +3821,15 @@ async function handleMcp(body) {
       protocolVersion,
       capabilities: { tools: {}, resources: {} },
       serverInfo: { name: "orbit-brain", version: "0.1.0" },
-      instructions: "Retrieve context before planning. Use audited mutation tools for task changes.",
+      instructions: `Retrieve context before planning. Use audited mutation tools for task changes. Authenticated as ${actor.name} (${actor.role}).`,
     });
   }
   if (body.method === "notifications/initialized") return null;
   if (body.method === "ping") return mcpResponse(body.id, {});
-  if (body.method === "tools/list") return mcpResponse(body.id, { tools: toolDefinitions });
+  if (body.method === "tools/list") return mcpResponse(body.id, { tools: visibleTools(actor) });
   if (body.method === "tools/call") {
     try {
-      return mcpResponse(body.id, mcpToolResult(await callTool(body.params?.name, body.params?.arguments)));
+      return mcpResponse(body.id, mcpToolResult(await callTool(body.params?.name, body.params?.arguments, actor)));
     } catch (error) {
       return mcpError(body.id, -32602, error instanceof Error ? error.message : "Tool call failed");
     }
@@ -3746,9 +3857,11 @@ const server = createServer(async (req, res) => {
         model: AI_PROVIDER === "openclaw-gateway" ? OPENCLAW_MODEL : CHAT_MODEL,
         storage: supabase ? "supabase" : "memory-prototype",
         production_ready: Boolean(supabase),
+        auth_clients: BRAIN_ACCESS_TOKENS.length,
       });
     if (!originAllowed(req)) return send(res, 403, { error: "Origin not allowed" });
-    if (!authorized(req)) return send(res, 401, { error: "Unauthorized" });
+    const auth = authContext(req);
+    if (!auth.ok) return send(res, 401, { error: "Unauthorized" });
     if (req.method === "GET" && url.pathname === "/api/tasks") return send(res, 200, { tasks: await repo.listTasks() });
     if (req.method === "POST" && url.pathname === "/api/tasks") return send(res, 201, { task: await repo.createTask(await json(req)) });
     if (req.method === "POST" && url.pathname === "/api/brain/context") {
@@ -3821,7 +3934,7 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === "/mcp" && req.method === "GET") return send(res, 405, { error: "SSE stream not supported. Use Streamable HTTP POST." });
     if (url.pathname === "/mcp" && req.method === "POST") {
-      const reply = await handleMcp(await json(req));
+      const reply = await handleMcp(await json(req), auth.actor);
       return reply ? send(res, 200, reply) : sendEmpty(res, 202);
     }
     return send(res, 404, { error: "Not found" });

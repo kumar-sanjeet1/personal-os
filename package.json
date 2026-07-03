@@ -16,6 +16,7 @@
     "openclaw:start": "bash scripts/openclaw/start-brain.sh",
     "openclaw:register": "bash scripts/openclaw/register-mcp.sh",
     "openclaw:setup-agents": "bash scripts/openclaw/setup-agents.sh",
+    "openclaw:create-token": "bash scripts/openclaw/create-access-token.sh",
     "openclaw:verify": "bash scripts/openclaw/verify-brain.sh",
     "openclaw:update": "bash scripts/openclaw/update.sh"
   },
