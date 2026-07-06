@@ -18,11 +18,12 @@ import {
   demoAddTaskNote,
   demoCreateTask,
 } from "@/data/demo";
+import { eventActorInsert } from "@/lib/actor";
 
 /** Embed related names so the UI can render without extra round-trips. */
 const TASK_SELECT = `
   *,
-  stream:streams ( id, name ),
+  stream:streams ( id, name, area:areas ( kind ) ),
   project:projects ( id, name ),
   goal:goals ( id, title ),
   assignee:people ( id, name )
@@ -55,6 +56,49 @@ function dueAtFor(due: CapturePayload["due"]): string | null {
   return d.toISOString();
 }
 
+async function resolveWorkAreaId(ownerId: string): Promise<string> {
+  const { data, error } = await supabase
+    .from("areas")
+    .select("id")
+    .eq("owner_id", ownerId)
+    .eq("kind", "work")
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(`Failed to resolve work area: ${error.message}`);
+  if (data?.id) return data.id;
+
+  const { data: created, error: createError } = await supabase
+    .from("areas")
+    .insert({ owner_id: ownerId, name: "Work", kind: "work" })
+    .select("id")
+    .single();
+  if (createError) throw new Error(`Failed to create work area: ${createError.message}`);
+  return created.id;
+}
+
+async function resolveDefaultWorkStreamId(ownerId: string): Promise<string> {
+  const workAreaId = await resolveWorkAreaId(ownerId);
+  const { data, error } = await supabase
+    .from("streams")
+    .select("id,name")
+    .eq("owner_id", ownerId)
+    .eq("area_id", workAreaId)
+    .order("created_at", { ascending: true })
+    .limit(1);
+  if (error) throw new Error(`Failed to resolve default work stream: ${error.message}`);
+  const preferred = data?.find((stream) => /^(inbox|operations|ops)$/i.test(stream.name)) ?? data?.[0];
+  if (preferred?.id) return preferred.id;
+
+  const { data: created, error: createError } = await supabase
+    .from("streams")
+    .insert({ owner_id: ownerId, area_id: workAreaId, name: "Operations", color: "#2563eb" })
+    .select("id")
+    .single();
+  if (createError) throw new Error(`Failed to create default work stream: ${createError.message}`);
+  return created.id;
+}
+
 export async function fetchTasks(filters: TaskFilters = {}): Promise<Task[]> {
   if (DEMO) return demoFetchTasks(filters);
   let q = supabase.from("tasks").select(TASK_SELECT).order("due_at", { ascending: true, nullsFirst: false });
@@ -67,8 +111,9 @@ export async function fetchTasks(filters: TaskFilters = {}): Promise<Task[]> {
   }
   if (filters.projectId) q = q.eq("project_id", filters.projectId);
   if (filters.streamId) q = q.eq("stream_id", filters.streamId);
-  if (filters.area === "Work") q = q.not("stream_id", "is", null);
-  if (filters.area === "Personal") q = q.is("stream_id", null);
+  // NOTE: `area` is filtered client-side after mapping (below). It's the task's
+  // stream's area kind — a Personal task may live under a personal-area stream,
+  // so `stream_id IS NULL/NOT NULL` is no longer a correct proxy for area.
   if (filters.assignedToOthers) q = q.not("assignee_id", "is", null);
 
   if (filters.backlog) {
@@ -86,7 +131,9 @@ export async function fetchTasks(filters: TaskFilters = {}): Promise<Task[]> {
 
   const { data, error } = await q;
   if (error) throw new Error(`Failed to load tasks: ${error.message}`);
-  return (data as TaskRowJoined[]).map(dbTaskToUi);
+  let tasks = (data as TaskRowJoined[]).map(dbTaskToUi);
+  if (filters.area) tasks = tasks.filter((t) => t.area === filters.area);
+  return tasks;
 }
 
 export async function fetchTaskById(id: string): Promise<Task | null> {
@@ -117,6 +164,7 @@ async function appendTaskEvent(taskId: string, ownerId: string, event: TaskEvent
     before_value: (event.before ?? null) as never,
     after_value: (event.after ?? null) as never,
     source: event.source ?? "pwa",
+    ...eventActorInsert(event.actor, event.source ?? "pwa"),
   });
   if (error) throw new Error(error.message);
 }
@@ -136,8 +184,9 @@ export async function mutateTask(
     .update(changes)
     .eq("id", id)
     .select(TASK_SELECT)
-    .single();
+    .maybeSingle();
   if (error) throw new Error(`Failed to update task: ${error.message}`);
+  if (!data) throw new Error("Failed to update task: task not found or no longer accessible.");
 
   const row = data as TaskRowJoined;
   try {
@@ -148,39 +197,68 @@ export async function mutateTask(
   return dbTaskToUi(row);
 }
 
-export function completeTask(id: string, note?: string): Promise<Task> {
-  return mutateTask(id, { status: "done" }, { eventType: "completed", note, after: { status: "done" } });
+export function completeTask(id: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
+  return mutateTask(id, { status: "done" }, { eventType: "completed", note, after: { status: "done" }, actor });
 }
 
-export function blockTask(id: string, note?: string): Promise<Task> {
-  return mutateTask(id, { status: "blocked" }, { eventType: "blocked", note, after: { status: "blocked" } });
+export function blockTask(id: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
+  return mutateTask(id, { status: "blocked" }, { eventType: "blocked", note, after: { status: "blocked" }, actor });
 }
 
-export function skipTask(id: string, note?: string): Promise<Task> {
-  return mutateTask(id, { status: "skipped" }, { eventType: "skipped", note, after: { status: "skipped" } });
+export function skipTask(id: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
+  return mutateTask(id, { status: "skipped" }, { eventType: "skipped", note, after: { status: "skipped" }, actor });
 }
 
-export function rescheduleTask(id: string, dueAt: string, note?: string): Promise<Task> {
-  return mutateTask(id, { due_at: dueAt }, { eventType: "rescheduled", note, after: { due_at: dueAt }, source: "pwa_chat" });
+export function rescheduleTask(id: string, dueAt: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
+  return mutateTask(id, { due_at: dueAt }, { eventType: "rescheduled", note, after: { due_at: dueAt }, source: "pwa_chat", actor });
+}
+
+export function updateTaskFields(
+  id: string,
+  changes: {
+    title?: string | null;
+    description?: string | null;
+    priority?: Task["priority"] | null;
+    dueAt?: string | null;
+    effortMinutes?: number | null;
+    assigneeId?: string | null;
+  },
+  note?: string,
+  actor?: TaskEventPayload["actor"],
+): Promise<Task> {
+  const patch: TaskUpdate = {};
+  if (changes.title !== undefined && changes.title !== null) patch.title = changes.title;
+  if (changes.description !== undefined) patch.description = changes.description;
+  if (changes.priority !== undefined && changes.priority !== null) patch.priority = uiPriorityToDb(changes.priority);
+  if (changes.dueAt !== undefined) patch.due_at = changes.dueAt;
+  if (changes.effortMinutes !== undefined) patch.effort_minutes = changes.effortMinutes;
+  if (changes.assigneeId !== undefined) patch.assignee_id = changes.assigneeId;
+  return mutateTask(id, patch, { eventType: "updated", note, after: patch as Record<string, unknown>, source: "pwa_chat", actor });
 }
 
 /** Note-only action: no status change, just an audit event. */
-export async function addTaskNote(id: string, ownerId: string, note: string): Promise<void> {
+export async function addTaskNote(id: string, ownerId: string, note: string, actor?: TaskEventPayload["actor"]): Promise<void> {
   if (DEMO) return demoAddTaskNote(id, note);
-  await appendTaskEvent(id, ownerId, { eventType: "note_added", note });
+  await appendTaskEvent(id, ownerId, { eventType: "note_added", note, actor });
 }
 
-export async function createTask(ownerId: string, payload: CapturePayload): Promise<Task> {
+export async function createTask(ownerId: string, payload: CapturePayload, actor?: TaskEventPayload["actor"]): Promise<Task> {
   if (DEMO) return demoCreateTask(payload);
+  const streamId =
+    payload.streamId ??
+    (payload.area === "Work" && !payload.projectId && !payload.goalId
+      ? await resolveDefaultWorkStreamId(ownerId)
+      : null);
   const { data, error } = await supabase
     .from("tasks")
     .insert({
       owner_id: ownerId,
       title: payload.title.trim(),
       description: payload.description ?? null,
-      stream_id: payload.area === "Work" ? (payload.streamId ?? null) : null,
+      stream_id: streamId,
       project_id: payload.projectId ?? null,
       goal_id: payload.goalId ?? null,
+      assignee_id: payload.assigneeId ?? null,
       status: "todo",
       priority: uiPriorityToDb(payload.priority ?? "Medium"),
       due_at: payload.dueAt ?? dueAtFor(payload.due),
@@ -194,7 +272,7 @@ export async function createTask(ownerId: string, payload: CapturePayload): Prom
 
   const row = data as TaskRowJoined;
   try {
-    await appendTaskEvent(row.id, ownerId, { eventType: "created", source: "pwa_chat" });
+    await appendTaskEvent(row.id, ownerId, { eventType: "created", source: "pwa_chat", actor });
   } catch (err) {
     console.error("task_events append failed (non-fatal):", err);
   }

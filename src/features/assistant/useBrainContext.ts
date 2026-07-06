@@ -4,11 +4,15 @@ import type { BrainContext } from "@/types/assistant";
 import { useStreams } from "@/hooks/useStreams";
 import { useProjects } from "@/hooks/useProjects";
 import { useGoals } from "@/hooks/useGoals";
+import { useGoalPlan } from "@/hooks/useGoalPlan";
 import { usePeople } from "@/hooks/usePeople";
 import { useTasks } from "@/hooks/useTasks";
 import { useExercises, useExercisePerformances } from "@/hooks/useWorkouts";
 import { isOverdue, isToday, isTomorrow, localIsoDate } from "@/lib/dateUtils";
 import type { Task } from "@/types/domain";
+import { useUiStore } from "@/store/uiStore";
+import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
+import { visibleTasksForActor } from "@/lib/team";
 
 /**
  * Assemble the context the Brain server needs to map names → real ids and reason
@@ -16,6 +20,9 @@ import type { Task } from "@/types/domain";
  * so this adds no meaningful cost. Sent with every assistant request.
  */
 export function useBrainContext(): BrainContext {
+  const focusedReference = useUiStore((s) => s.assistantReference);
+  const actor = useWorkspaceOwnerId();
+  const focusedGoalId = focusedReference?.kind === "goal" ? focusedReference.id : "";
   const streams = useStreams();
   const projects = useProjects();
   const goals = useGoals();
@@ -23,11 +30,35 @@ export function useBrainContext(): BrainContext {
   const tasks = useTasks();
   const exercises = useExercises();
   const performances = useExercisePerformances();
+  const focusedGoalPlan = useGoalPlan(focusedGoalId);
 
   return useMemo<BrainContext>(
     () => {
       const allTasks = tasks.data ?? [];
       const openTasks = allTasks.filter((task) => !["done", "skipped"].includes(task.status));
+      const actorTasks = visibleTasksForActor(openTasks, {
+        displayName: actor.displayName,
+        role: actor.role,
+        isWorkspaceOwner: actor.ownerId === actor.currentUserId,
+      });
+      const focusedTasks = focusedReference
+        ? allTasks.filter((task) => {
+            if (focusedReference.kind === "stream") return task.streamId === focusedReference.id;
+            if (focusedReference.kind === "project") return task.projectId === focusedReference.id;
+            if (focusedReference.kind === "task") return task.id === focusedReference.id;
+            if (focusedReference.kind === "goal") return task.goalId === focusedReference.id;
+            if (focusedReference.kind === "person") return task.assigneeId === focusedReference.id;
+            return false;
+          })
+        : [];
+      const focusedGoals = focusedReference
+        ? (goals.data ?? []).filter((goal) => {
+            if (focusedReference.kind === "stream") return goal.streamId === focusedReference.id;
+            if (focusedReference.kind === "project") return goal.projectId === focusedReference.id;
+            if (focusedReference.kind === "goal") return goal.id === focusedReference.id;
+            return false;
+          })
+        : [];
       const toTaskContext = (task: Task) => ({
         id: task.id,
         title: task.title,
@@ -45,6 +76,8 @@ export function useBrainContext(): BrainContext {
         due: task.due,
         time: task.time,
         effort: task.effort,
+        owner: task.owner,
+        assigneeId: task.assigneeId ?? null,
         stream: task.stream,
         project: task.project,
         goal: task.goal ?? null,
@@ -55,6 +88,15 @@ export function useBrainContext(): BrainContext {
         today: localIsoDate(),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+        actor: {
+          userId: actor.currentUserId,
+          displayName: actor.displayName,
+          role: actor.role,
+          workspaceOwnerId: actor.ownerId,
+          canWrite: actor.canWrite,
+          isWorkspaceOwner: actor.ownerId === actor.currentUserId,
+        },
+        focusedReference,
         sourceStatus: {
           tasksLoaded: tasks.isSuccess,
           streamsLoaded: streams.isSuccess,
@@ -70,10 +112,26 @@ export function useBrainContext(): BrainContext {
           blocked: openTasks.filter((task) => task.status === "blocked").length,
           completed: allTasks.filter((task) => task.status === "done").length,
         },
-        streams: (streams.data ?? []).map((s) => ({ id: s.id, name: s.name })),
+        streams: (streams.data ?? []).map((s) => ({ id: s.id, name: s.name, areaKind: s.areaKind })),
         projects: (projects.data ?? []).map((p) => ({ id: p.id, name: p.name, streamId: p.streamId })),
-        goals: (goals.data ?? []).map((g) => ({ id: g.id, title: g.title, area: String(g.area) })),
-        people: (people.data ?? []).map((p) => ({ id: p.id, name: p.name })),
+        goals: (goals.data ?? []).map((g) => ({
+          id: g.id,
+          title: g.title,
+          area: String(g.area),
+          streamId: g.streamId,
+          projectId: g.projectId,
+          metric: g.metric,
+          targetValue: g.targetValue,
+          targetDate: g.targetDate,
+        })),
+        people: (people.data ?? []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          kind: p.kind,
+          agentKey: p.agentKey,
+          status: p.status,
+          capabilities: p.capabilities,
+        })),
         exercises: (exercises.data ?? []).map((e) => ({ name: e.name, muscleGroup: e.muscleGroup })),
         recentWorkouts: (performances.data ?? [])
           .slice(0, 12)
@@ -82,9 +140,30 @@ export function useBrainContext(): BrainContext {
         todayTasks: openTasks.filter((task) => isToday(task.dueAt)).slice(0, 30).map(toTaskContext),
         tomorrowTasks: openTasks.filter((task) => isTomorrow(task.dueAt)).slice(0, 30).map(toTaskContext),
         openTasks: openTasks.slice(0, 60).map(toTaskContext),
+        myTasks: actorTasks.slice(0, 60).map(toTaskContext),
+        focusedTasks: focusedTasks.slice(0, 60).map(toTaskContext),
+        focusedGoals: focusedGoals.slice(0, 30).map((g) => ({
+          id: g.id,
+          title: g.title,
+          area: String(g.area),
+          streamId: g.streamId,
+          projectId: g.projectId,
+          metric: g.metric,
+          targetValue: g.targetValue,
+          targetDate: g.targetDate,
+        })),
+        focusedGoalPlan: focusedGoalPlan.data
+          ? { goalId: focusedGoalPlan.data.goalId, contentMd: focusedGoalPlan.data.contentMd }
+          : null,
       };
     },
     [
+      focusedReference,
+      actor.currentUserId,
+      actor.displayName,
+      actor.role,
+      actor.ownerId,
+      actor.canWrite,
       streams.data,
       streams.isSuccess,
       projects.data,
@@ -97,6 +176,7 @@ export function useBrainContext(): BrainContext {
       tasks.isSuccess,
       exercises.data,
       performances.data,
+      focusedGoalPlan.data,
     ],
   );
 }

@@ -3,11 +3,11 @@ export function SupabaseNotice() {
     <div className="flex min-h-svh items-center justify-center bg-background px-4">
       <div className="w-full max-w-md rounded-3xl border bg-card p-6 shadow-card">
         <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          Orbit OS
+          TripzOS
         </div>
         <h1 className="mt-1 text-lg font-semibold tracking-tight">Connect Supabase to continue</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Orbit stores your data in Supabase. Add these to <code className="rounded bg-secondary px-1">.env.local</code>{" "}
+          TripzOS stores your data in Supabase. Add these to <code className="rounded bg-secondary px-1">.env.local</code>{" "}
           and restart the dev server:
         </p>
         <pre className="mt-3 overflow-auto rounded-xl border bg-secondary/40 p-3 text-xs">

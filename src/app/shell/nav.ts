@@ -2,6 +2,7 @@ import {
   BarChart3,
   BrainCircuit,
   BriefcaseBusiness,
+  ClipboardList,
   Inbox,
   LayoutDashboard,
   Target,
@@ -15,6 +16,7 @@ export type NavItem = { id: string; label: string; path: string; icon: LucideIco
 export const NAV_ITEMS: NavItem[] = [
   { id: "home", label: "Home", path: "/", icon: LayoutDashboard },
   { id: "work", label: "Work", path: "/work", icon: BriefcaseBusiness },
+  { id: "workspace", label: "Workspace", path: "/workspace", icon: ClipboardList },
   { id: "personal", label: "Personal", path: "/personal", icon: UserRound },
   { id: "goals", label: "Goals", path: "/goals", icon: Target },
   { id: "backlog", label: "Backlog", path: "/backlog", icon: Inbox },
@@ -28,5 +30,17 @@ export const NAV_ITEMS: NavItem[] = [
  * Everything else lives in the "More" sheet so all 8 sections stay reachable.
  */
 export const MOBILE_MORE_ITEMS = NAV_ITEMS.filter((n) =>
-  ["goals", "backlog", "people", "reviews", "brain"].includes(n.id),
+  ["workspace", "goals", "backlog", "people", "reviews", "brain"].includes(n.id),
 );
+
+export function navItemsForSession(isWorkspaceOwner = true): NavItem[] {
+  return isWorkspaceOwner
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter((item) => !["workspace", "personal", "reviews"].includes(item.id));
+}
+
+export function mobileMoreItemsForSession(isWorkspaceOwner = true): NavItem[] {
+  return navItemsForSession(isWorkspaceOwner).filter((n) =>
+    ["workspace", "goals", "backlog", "people", "reviews", "brain"].includes(n.id),
+  );
+}

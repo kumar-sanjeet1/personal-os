@@ -4,6 +4,16 @@ import type { TaskAction } from "@/types/domain";
 
 type SheetView = "details" | "action-form";
 
+export type AssistantReference = {
+  kind: "stream" | "project" | "task" | "goal" | "person";
+  id: string;
+  name: string;
+  agentKey?: string | null;
+  area?: "work" | "personal";
+  streamId?: string | null;
+  projectId?: string | null;
+};
+
 type UiState = {
   // Task detail bottom sheet
   selectedTaskId: string | null;
@@ -18,11 +28,13 @@ type UiState = {
 
   // Unified AI assistant (capture + Brain chat are one surface — Phase 6D)
   assistantOpen: boolean;
-  openAssistant: () => void;
+  assistantReference: AssistantReference | null;
+  openAssistant: (reference?: AssistantReference | null) => void;
   closeAssistant: () => void;
   /** Back-compat aliases — ＋Capture and the Brain button both open the assistant. */
   openCapture: () => void;
-  openChat: () => void;
+  openChat: (reference?: AssistantReference | null) => void;
+  clearAssistantReference: () => void;
 };
 
 export const useUiStore = create<UiState>((set) => ({
@@ -39,8 +51,10 @@ export const useUiStore = create<UiState>((set) => ({
   setActionNote: (note) => set({ actionNote: note }),
 
   assistantOpen: false,
-  openAssistant: () => set({ assistantOpen: true }),
+  assistantReference: null,
+  openAssistant: (reference = null) => set({ assistantOpen: true, assistantReference: reference }),
   closeAssistant: () => set({ assistantOpen: false }),
-  openCapture: () => set({ assistantOpen: true }),
-  openChat: () => set({ assistantOpen: true }),
+  openCapture: () => set({ assistantOpen: true, assistantReference: null }),
+  openChat: (reference = null) => set({ assistantOpen: true, assistantReference: reference }),
+  clearAssistantReference: () => set({ assistantReference: null }),
 }));

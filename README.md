@@ -121,11 +121,26 @@ MCP-compatible tools can connect to:
 http://localhost:8787/mcp
 ```
 
+For always-on team/cloud access, keep Brain on loopback and expose only the MCP
+endpoint through the public gateway documented in
+[`docs/public-mcp-gateway.md`](./docs/public-mcp-gateway.md).
+
 The Brain service is model-agnostic and its MCP endpoint now supports
 Streamable HTTP initialization and tool results. Its repository is still
 in-memory for local development. Replace those repository functions with
 Supabase queries after applying `supabase/schema.sql`; preserve the HTTP and MCP
 contracts.
+
+## Team sharing
+
+Orbit supports a lightweight team mode: each teammate signs in with their own
+Supabase Auth user, shares the company work board, and keeps their own Brain
+Inbox, Coach queue, daily brief, and local chat transcript. Personal navigation
+is hidden for non-owner team members and personal-area data remains owner-only
+through RLS.
+
+See [`docs/team-sessions-v1.md`](./docs/team-sessions-v1.md) for the Supabase
+setup SQL and current limits.
 
 ## OpenClaw production handoff
 
@@ -139,3 +154,8 @@ Start with [`AI_REQUIREMENTS_HANDOFF.md`](./AI_REQUIREMENTS_HANDOFF.md) when
 giving this repository to another AI model. It contains the complete product
 requirements, user workflows, architecture, ingestion strategy, current
 implementation state, roadmap, and acceptance scenarios.
+
+For AI clients that need to connect and execute work through TripzOS, use
+[`docs/ai-client-setup-and-execution-guide.md`](./docs/ai-client-setup-and-execution-guide.md).
+It covers MCP setup, OpenClaw routing, stream knowledge rules, Workspace
+proposal flow, task mutation guardrails, and verification checks.

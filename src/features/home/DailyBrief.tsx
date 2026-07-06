@@ -3,6 +3,7 @@ import { Sparkles } from "lucide-react";
 import { useReviews } from "@/hooks/useReviews";
 import { useBrainContext } from "@/features/assistant/useBrainContext";
 import { useDailyBrief } from "@/features/assistant/useBrainAi";
+import { Markdown } from "@/components/shared/Markdown";
 
 export function DailyBrief() {
   const context = useBrainContext();
@@ -26,7 +27,7 @@ export function DailyBrief() {
           <span className="font-medium normal-case text-muted-foreground">· updating…</span>
         )}
       </div>
-      <p className="mt-1.5 text-sm leading-relaxed text-foreground">{summary}</p>
+      <Markdown content={summary} className="mt-2 text-sm leading-relaxed" />
     </div>
   );
 }

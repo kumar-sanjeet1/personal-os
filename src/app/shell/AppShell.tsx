@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Outlet } from "react-router-dom";
 
 import { isSupabaseConfigured } from "@/lib/supabase";
@@ -10,9 +10,14 @@ import { MoreSheet } from "@/app/shell/MoreSheet";
 import { AuthGate } from "@/components/shared/AuthGate";
 import { SupabaseNotice } from "@/components/shared/SupabaseNotice";
 import { TaskDetailSheet } from "@/components/shared/TaskDetailSheet";
-import { AssistantChat } from "@/features/assistant/AssistantChat";
 import { Toaster } from "@/components/ui/sonner";
-import { useTasksRealtime } from "@/hooks/useTasksRealtime";
+import { useUiStore } from "@/store/uiStore";
+import { useRealtimeSync } from "@/hooks/useRealtimeSync";
+
+// The Brain chat pulls in assistant-ui + markdown; load it only once opened.
+const AssistantChat = lazy(() =>
+  import("@/features/assistant/AssistantChat").then((m) => ({ default: m.AssistantChat })),
+);
 
 export function AppShell() {
   if (!DEMO && !isSupabaseConfigured) return <SupabaseNotice />;
@@ -25,8 +30,9 @@ export function AppShell() {
 
 function ShellInner() {
   const [moreOpen, setMoreOpen] = useState(false);
-  // Push-sync replaces the old 10s polling. Subscribes only once the user is authed.
-  useTasksRealtime();
+  // Push-sync for every entity: keeps the cache fresh when the Brain server,
+  // MCP agents, or another device mutate Supabase.
+  useRealtimeSync();
 
   return (
     <div className="min-h-svh bg-background">
@@ -43,8 +49,24 @@ function ShellInner() {
 
       {/* Overlays — mounted at shell level so they open from any route. */}
       <TaskDetailSheet />
-      <AssistantChat />
+      <LazyAssistant />
       <Toaster />
     </div>
+  );
+}
+
+/** Defers the assistant-ui bundle until the Brain is first opened, then keeps it
+ *  mounted so the drawer's open/close animations still run. */
+function LazyAssistant() {
+  const assistantOpen = useUiStore((s) => s.assistantOpen);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    if (assistantOpen) setMounted(true);
+  }, [assistantOpen]);
+  if (!mounted) return null;
+  return (
+    <Suspense fallback={null}>
+      <AssistantChat />
+    </Suspense>
   );
 }

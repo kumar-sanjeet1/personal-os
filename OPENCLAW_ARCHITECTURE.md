@@ -213,7 +213,36 @@ brain_record_event
 brain_propose_reschedule
 brain_approve_proposal
 brain_prepare_weekly_review
+brain_get_agents
+brain_get_agent
+brain_get_agent_tasks
+brain_assign_task
+brain_agent_start_task
+brain_agent_update_task
+brain_agent_complete_task
+brain_agent_block_task
+brain_agent_checkin
 ```
+
+### Agent Workforce
+
+OpenClaw agents are modeled as assignable `people` rows with `kind='agent'`.
+This keeps task ownership unified: humans and agents both receive work through
+`tasks.assignee_id`, and every update remains visible in the same task timeline.
+
+Agent metadata:
+
+```text
+people.kind          human | agent
+people.agent_key     stable key such as openclaw-main or finance-agent
+people.status        idle | working | blocked | offline
+people.capabilities  text[] such as code, finance, seo, deploy
+people.last_seen_at  latest MCP check-in
+```
+
+Agents may write progress directly to `task_events` and update ordinary task
+fields. Destructive actions and major planning changes should still use the
+existing proposal/approval workflow.
 
 ### MCP Resources
 
@@ -243,6 +272,28 @@ Start deterministic constraints before adding sophisticated AI scheduling:
 - deadline protection
 - workout recovery windows
 - repeated-postponement detection
+
+## 6.1 Orbit Coach Layer
+
+Orbit Coach is the proactive layer that makes the system useful without waiting
+for the owner to chat every time. Its first version is deterministic:
+
+- create persistent `coach_notifications`
+- surface due-soon and overdue tasks
+- surface delegated follow-ups
+- surface pending Brain proposals
+- detect goals without an active next action
+- auto-create one low-risk weekly goal check-in task when a goal has no active
+  task
+
+Coach uses fingerprints to avoid duplicate notification spam. Low-risk routine
+work, such as weekly progress check-ins, may be created automatically. Planning
+mutations such as reschedules, priority changes, and deletions still go through
+Brain proposals and owner approval.
+
+The PWA can run Coach on Home load and through a manual Run button. The next
+production step is to run the same rules from an OpenClaw cron/systemd timer so
+notifications and check-in tasks are generated even when the app is closed.
 
 ## 7. UI Scaling Rules
 

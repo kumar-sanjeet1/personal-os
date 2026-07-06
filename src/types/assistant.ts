@@ -5,6 +5,7 @@
  */
 import type { TaskArea, TaskPriority } from "@/types/domain";
 import type { UIMessage } from "ai";
+import type { AssistantReference } from "@/store/uiStore";
 
 export type AssistantRole = "user" | "assistant";
 
@@ -26,6 +27,8 @@ export type TaskDraft = {
   streamId?: string | null;
   projectId?: string | null;
   goalId?: string | null;
+  assigneeId?: string | null;
+  assigneeName?: string | null;
   priority?: TaskPriority;
   due?: "today" | "tomorrow" | "backlog";
   dueAt?: string | null;
@@ -46,25 +49,87 @@ export type WorkoutDraft = {
   entries: WorkoutDraftEntry[];
 };
 
+export type GoalDraft = {
+  title: string;
+  area: TaskArea;
+  metric?: string | null;
+  currentValue?: number | null;
+  targetValue?: number | null;
+  targetDate?: string | null;
+  streamId?: string | null;
+  projectId?: string | null;
+  tags?: string[];
+  planMd?: string | null;
+};
+
 export type RescheduleDraft = {
   title: string;
   reason: string;
   changes: string[];
+  dueAt?: string | null;
+  taskPatch?: {
+    taskId?: string;
+    title?: string;
+    description?: string | null;
+    status?: "todo" | "progress" | "done" | "blocked" | "skipped";
+    priority?: TaskPriority;
+    dueAt?: string | null;
+    effortMinutes?: number | null;
+    assigneeId?: string | null;
+    assigneeName?: string | null;
+    tags?: string[];
+  } | null;
 };
 
 export type TaskUpdateDraft = {
   taskId: string;
   taskTitle: string;
-  action: "add_note" | "complete" | "block" | "skip" | "reschedule";
+  action: "add_note" | "complete" | "block" | "skip" | "reschedule" | "update_fields";
   dueAt?: string | null;
+  priority?: TaskPriority | null;
+  effortMinutes?: number | null;
+  assigneeId?: string | null;
+  assigneeName?: string | null;
+  title?: string | null;
+  description?: string | null;
   note?: string | null;
   rationale?: string | null;
+};
+
+export type GoalUpdateDraft = {
+  goalId: string;
+  goalTitle: string;
+  title?: string | null;
+  metric?: string | null;
+  currentValue?: number | null;
+  targetValue?: number | null;
+  targetDate?: string | null;
+  tags?: string[];
+  rationale?: string | null;
+};
+
+export type GoalPlanDraft = {
+  goalId: string;
+  goalTitle: string;
+  contentMd: string;
+  note?: string | null;
+  rationale?: string | null;
+};
+
+export type GoalDeleteDraft = {
+  goalId: string;
+  goalTitle: string;
+  reason: string;
 };
 
 export type AssistantDrafts = {
   tasks: TaskDraft[];
   taskUpdates: TaskUpdateDraft[];
   workouts: WorkoutDraft[];
+  goals: GoalDraft[];
+  goalUpdates: GoalUpdateDraft[];
+  goalPlans: GoalPlanDraft[];
+  goalDeletes: GoalDeleteDraft[];
   reschedules: RescheduleDraft[];
 };
 
@@ -80,6 +145,15 @@ export type BrainContext = {
   today: string;
   timeZone?: string;
   timezoneOffsetMinutes?: number;
+  actor?: {
+    userId: string | null;
+    displayName: string;
+    role: string;
+    workspaceOwnerId: string | null;
+    canWrite: boolean;
+    isWorkspaceOwner: boolean;
+  };
+  focusedReference?: AssistantReference | null;
   sourceStatus?: {
     tasksLoaded: boolean;
     streamsLoaded: boolean;
@@ -95,10 +169,26 @@ export type BrainContext = {
     blocked: number;
     completed: number;
   };
-  streams: { id: string; name: string }[];
+  streams: { id: string; name: string; areaKind?: "work" | "personal" | null }[];
   projects: { id: string; name: string; streamId: string | null }[];
-  goals: { id: string; title: string; area: string }[];
-  people: { id: string; name: string }[];
+  goals: {
+    id: string;
+    title: string;
+    area: string;
+    streamId?: string | null;
+    projectId?: string | null;
+    metric?: string | null;
+    targetValue?: number | null;
+    targetDate?: string | null;
+  }[];
+  people: {
+    id: string;
+    name: string;
+    kind?: "human" | "agent";
+    agentKey?: string | null;
+    status?: string | null;
+    capabilities?: string[];
+  }[];
   exercises: { name: string; muscleGroup: string | null }[];
   recentWorkouts: { exercise: string; muscleGroup: string | null; lastDate: string | null }[];
   recentTasks: {
@@ -118,6 +208,8 @@ export type BrainContext = {
     due?: string;
     time?: string;
     effort?: string;
+    owner?: string;
+    assigneeId?: string | null;
     stream?: string;
     project?: string;
     goal?: string | null;
@@ -126,4 +218,8 @@ export type BrainContext = {
   todayTasks?: BrainContext["recentTasks"];
   tomorrowTasks?: BrainContext["recentTasks"];
   openTasks?: BrainContext["recentTasks"];
+  myTasks?: BrainContext["recentTasks"];
+  focusedTasks?: BrainContext["recentTasks"];
+  focusedGoals?: BrainContext["goals"];
+  focusedGoalPlan?: { goalId: string; contentMd: string } | null;
 };

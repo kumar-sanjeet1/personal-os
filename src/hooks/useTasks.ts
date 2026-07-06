@@ -8,13 +8,14 @@ import {
   blockTask,
   skipTask,
   rescheduleTask,
+  updateTaskFields,
   addTaskNote,
   createTask,
   type TaskFilters,
 } from "@/data/tasks";
 import type { CapturePayload } from "@/types/forms";
-import type { Task, TaskStatus } from "@/types/domain";
-import { useAuth } from "@/hooks/useAuth";
+import type { AuditActor, Task, TaskStatus } from "@/types/domain";
+import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
 
 export const taskKeys = {
   all: ["tasks"] as const,
@@ -24,14 +25,20 @@ export const taskKeys = {
 };
 
 export function useTasks(filters: TaskFilters = {}) {
-  return useQuery({ queryKey: taskKeys.list(filters), queryFn: () => fetchTasks(filters) });
+  const actor = useWorkspaceOwnerId();
+  return useQuery({
+    queryKey: [...taskKeys.list(filters), actor.ownerId, actor.currentUserId] as const,
+    queryFn: () => fetchTasks(filters),
+    enabled: !actor.isLoading && !!actor.ownerId,
+  });
 }
 
 export function useTask(id: string | null | undefined) {
+  const actor = useWorkspaceOwnerId();
   return useQuery({
-    queryKey: taskKeys.detail(id ?? ""),
+    queryKey: [...taskKeys.detail(id ?? ""), actor.ownerId, actor.currentUserId] as const,
     queryFn: () => fetchTaskById(id as string),
-    enabled: !!id,
+    enabled: !!id && !actor.isLoading && !!actor.ownerId,
   });
 }
 
@@ -46,24 +53,34 @@ export function useTaskEvents(id: string | null | undefined) {
 type ActionVars = { id: string; note?: string };
 type StatusContext = { previous: Array<[QueryKey, Task[] | undefined]> };
 
+function workspaceActor(session: ReturnType<typeof useWorkspaceOwnerId>, source: AuditActor["actorSource"] = "pwa"): AuditActor {
+  return {
+    actorUserId: session.currentUserId,
+    actorName: session.displayName,
+    actorRole: session.role,
+    actorSource: source,
+  };
+}
+
 /**
  * Status mutation with optimistic update: patch the task's status across every cached
  * task list (and its detail) immediately, roll back on error, then refetch on settle.
  */
 function useTaskStatusMutation(
-  fn: (id: string, note?: string) => Promise<unknown>,
+  fn: (id: string, note?: string, actor?: AuditActor) => Promise<unknown>,
   optimisticStatus: TaskStatus,
 ) {
   const qc = useQueryClient();
+  const session = useWorkspaceOwnerId();
   return useMutation<unknown, Error, ActionVars, StatusContext>({
-    mutationFn: ({ id, note }) => fn(id, note),
+    mutationFn: ({ id, note }) => fn(id, note, workspaceActor(session)),
     onMutate: async ({ id }) => {
       await qc.cancelQueries({ queryKey: taskKeys.all });
       const previous = qc.getQueriesData<Task[]>({ queryKey: ["tasks", "list"] });
       qc.setQueriesData<Task[]>({ queryKey: ["tasks", "list"] }, (old) =>
         old?.map((t) => (t.id === id ? { ...t, status: optimisticStatus } : t)),
       );
-      qc.setQueryData<Task | null>(taskKeys.detail(id), (old) =>
+      qc.setQueriesData<Task | null>({ queryKey: taskKeys.detail(id) }, (old) =>
         old ? { ...old, status: optimisticStatus } : old,
       );
       return { previous };
@@ -74,6 +91,9 @@ function useTaskStatusMutation(
     onSettled: (_data, _err, { id }) => {
       qc.invalidateQueries({ queryKey: taskKeys.all });
       qc.invalidateQueries({ queryKey: taskKeys.events(id) });
+      // Status changes feed derived goal/project progress.
+      qc.invalidateQueries({ queryKey: ["goals"] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 }
@@ -84,9 +104,10 @@ export const useSkipTask = () => useTaskStatusMutation(skipTask, "skipped");
 
 export function useRescheduleTask() {
   const qc = useQueryClient();
+  const session = useWorkspaceOwnerId();
   return useMutation({
     mutationFn: ({ id, dueAt, note }: { id: string; dueAt: string; note?: string }) =>
-      rescheduleTask(id, dueAt, note),
+      rescheduleTask(id, dueAt, note, workspaceActor(session, "pwa_chat")),
     onSuccess: (_data, { id }) => {
       qc.invalidateQueries({ queryKey: taskKeys.all });
       qc.invalidateQueries({ queryKey: taskKeys.events(id) });
@@ -94,13 +115,36 @@ export function useRescheduleTask() {
   });
 }
 
+export function useUpdateTaskFields() {
+  const qc = useQueryClient();
+  const session = useWorkspaceOwnerId();
+  return useMutation({
+    mutationFn: ({
+      id,
+      changes,
+      note,
+    }: {
+      id: string;
+      changes: Parameters<typeof updateTaskFields>[1];
+      note?: string;
+    }) => updateTaskFields(id, changes, note, workspaceActor(session, "pwa_chat")),
+    onSuccess: (_data, { id }) => {
+      qc.invalidateQueries({ queryKey: taskKeys.all });
+      qc.invalidateQueries({ queryKey: taskKeys.events(id) });
+      qc.invalidateQueries({ queryKey: ["goals"] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
+    },
+  });
+}
+
 export function useAddTaskNote() {
   const qc = useQueryClient();
-  const { user } = useAuth();
+  const session = useWorkspaceOwnerId();
   return useMutation({
     mutationFn: ({ id, note }: { id: string; note: string }) => {
-      if (!user) throw new Error("You must be signed in to add a note.");
-      return addTaskNote(id, user.id, note);
+      const { ownerId } = session;
+      if (!ownerId) throw new Error("You must be signed in to add a note.");
+      return addTaskNote(id, ownerId, note, workspaceActor(session));
     },
     onSuccess: (_data, { id }) => qc.invalidateQueries({ queryKey: taskKeys.events(id) }),
   });
@@ -108,12 +152,18 @@ export function useAddTaskNote() {
 
 export function useCreateTask() {
   const qc = useQueryClient();
-  const { user } = useAuth();
+  const session = useWorkspaceOwnerId();
   return useMutation({
     mutationFn: (payload: CapturePayload) => {
-      if (!user) throw new Error("You must be signed in to create a task.");
-      return createTask(user.id, payload);
+      const { ownerId, canWrite } = session;
+      if (!ownerId) throw new Error("You must be signed in to create a task.");
+      if (!canWrite) throw new Error("You only have viewer access to this Orbit workspace.");
+      return createTask(ownerId, payload, workspaceActor(session, "pwa_chat"));
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: taskKeys.all }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: taskKeys.all });
+      qc.invalidateQueries({ queryKey: ["goals"] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
+    },
   });
 }

@@ -6,17 +6,28 @@ import { TaskListSkeleton } from "@/components/shared/TaskCardSkeleton";
 import { EmptyState, ErrorState } from "@/components/shared/EmptyState";
 import { SectionHeader } from "@/components/shared/SectionHeader";
 import type { TaskStatus } from "@/types/domain";
+import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
+import { visibleTasksForActor } from "@/lib/team";
 
 const ACTIVE: TaskStatus[] = ["todo", "progress", "blocked"];
 
 export function TodayTaskList() {
+  const actor = useWorkspaceOwnerId();
   const today = useTasks({ dueToday: true, status: ACTIVE });
   const overdue = useTasks({ overdue: true, status: ACTIVE });
 
   const loading = today.isLoading || overdue.isLoading;
   const error = today.error || overdue.error;
-  const overdueItems = overdue.data ?? [];
-  const todayItems = today.data ?? [];
+  const overdueItems = visibleTasksForActor(overdue.data ?? [], {
+    displayName: actor.displayName,
+    role: actor.role,
+    isWorkspaceOwner: actor.ownerId === actor.currentUserId,
+  });
+  const todayItems = visibleTasksForActor(today.data ?? [], {
+    displayName: actor.displayName,
+    role: actor.role,
+    isWorkspaceOwner: actor.ownerId === actor.currentUserId,
+  });
 
   return (
     <section>
@@ -51,7 +62,7 @@ export function TodayTaskList() {
             <EmptyState
               icon={CalendarDays}
               title="Nothing due today"
-              hint="Capture a task or enjoy the clear runway."
+              hint={actor.ownerId === actor.currentUserId ? "Capture a task or enjoy the clear runway." : "No assigned work is due for you today."}
             />
           ) : null}
         </div>

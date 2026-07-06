@@ -1,8 +1,10 @@
 import { CalendarClock, Target } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { ContextBrainButton } from "@/features/assistant/ContextBrainButton";
 import { formatDue } from "@/lib/dateUtils";
 import type { Goal } from "@/types/domain";
 
@@ -21,7 +23,9 @@ export function GoalCard({ goal }: { goal: Goal }) {
   const metricLabel = goal.metric ? ` ${goal.metric}` : "";
 
   return (
-    <Card className="flex flex-col">
+    <div className="relative">
+    <Link to={`/goals/${goal.id}`} className="block rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1">
+    <Card className="flex flex-col pr-10 transition-shadow hover:shadow-md">
       <CardContent className="flex flex-1 flex-col gap-3 p-4">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-start gap-2">
@@ -60,5 +64,19 @@ export function GoalCard({ goal }: { goal: Goal }) {
         )}
       </CardContent>
     </Card>
+    </Link>
+    <ContextBrainButton
+      compact
+      reference={{
+        kind: "goal",
+        id: goal.id,
+        name: goal.title,
+        area: isWork ? "work" : "personal",
+        streamId: goal.streamId,
+        projectId: goal.projectId,
+      }}
+      className="absolute right-3 top-3"
+    />
+    </div>
   );
 }

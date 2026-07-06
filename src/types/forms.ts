@@ -1,4 +1,5 @@
 import type { TaskAction, TaskArea, TaskPriority } from "@/types/domain";
+import type { AuditActor } from "@/types/domain";
 import type { SourceChannel } from "@/types/database";
 
 /** Payload for appending a task_events row alongside a task mutation. */
@@ -9,6 +10,7 @@ export type TaskEventPayload = {
   after?: Record<string, unknown> | null;
   /** Defaults to 'pwa' when omitted. */
   source?: SourceChannel;
+  actor?: AuditActor | null;
 };
 
 /** What the in-sheet action form submits. */
@@ -28,12 +30,29 @@ export type CapturePayload = {
   streamId?: string | null;
   projectId?: string | null;
   goalId?: string | null;
+  /** Existing people.id to assign the task to, or null for owner/unassigned work. */
+  assigneeId?: string | null;
   priority?: TaskPriority;
   effortMinutes?: number | null;
   tags?: string[];
 };
 
 export type ProposalDecision = "approved" | "rejected";
+
+/** Goal capture input. Produced by the AI assistant or future manual goal forms. */
+export type GoalCapturePayload = {
+  title: string;
+  area: TaskArea;
+  metric?: string | null;
+  currentValue?: number | null;
+  targetValue?: number | null;
+  targetDate?: string | null;
+  streamId?: string | null;
+  projectId?: string | null;
+  tags?: string[];
+  /** Optional markdown plan to save immediately after the goal is created. */
+  planMd?: string | null;
+};
 
 // --- gym logging (Phase 6B / 6D) ---------------------------------------------
 

@@ -2,17 +2,29 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import type { Session, User } from "@supabase/supabase-js";
 
 import { supabase } from "@/lib/supabase";
-import { autoLoginFromEnv } from "@/lib/auth";
 import { DEMO, DEMO_SESSION } from "@/data/demo";
+import { queryClient, queryPersister } from "@/lib/queryClient";
 
 type AuthState = {
   session: Session | null;
   user: User | null;
-  /** True until the initial session (and optional env auto-login) resolves. */
+  /** True until the initial session resolves. */
   loading: boolean;
 };
 
 const AuthContext = createContext<AuthState>({ session: null, user: null, loading: true });
+const LAST_USER_KEY = "tripzos.last-auth-user";
+
+function clearCachedQueriesOnUserSwitch(nextUserId: string | null): void {
+  if (typeof window === "undefined") return;
+  const previousUserId = window.localStorage.getItem(LAST_USER_KEY);
+  if (previousUserId && previousUserId !== (nextUserId ?? "")) {
+    queryClient.clear();
+    void queryPersister?.removeClient?.();
+  }
+  if (nextUserId) window.localStorage.setItem(LAST_USER_KEY, nextUserId);
+  else window.localStorage.removeItem(LAST_USER_KEY);
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -28,15 +40,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
 
     void (async () => {
-      // Try frictionless env auto-login before resolving the initial session.
-      await autoLoginFromEnv();
       const { data } = await supabase.auth.getSession();
       if (!active) return;
+      clearCachedQueriesOnUserSwitch(data.session?.user.id ?? null);
       setSession(data.session);
       setLoading(false);
     })();
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
+      clearCachedQueriesOnUserSwitch(next?.user.id ?? null);
       setSession(next);
       setLoading(false);
     });

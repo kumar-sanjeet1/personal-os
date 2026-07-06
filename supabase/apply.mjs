@@ -7,11 +7,12 @@
 // Usage (run on a machine that can reach your Supabase DB):
 //   DATABASE_URL='postgresql://postgres:YOUR_PASSWORD@db.holkbwubgghlxtwksuaf.supabase.co:5432/postgres' npm run db:apply
 //
-// Applies, in order: supabase/schema.sql then supabase/workouts.sql.
+// Applies, in order: supabase/schema.sql, supabase/workouts.sql, then every
+// checked-in supabase/migrations/*.sql file sorted by name.
 // Re-running on an already-provisioned DB is safe-ish: workouts.sql uses IF NOT EXISTS,
 // while schema.sql will report "already exists" for objects it can't re-create — those
 // are logged and skipped so the run still finishes.
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import pg from "pg";
@@ -42,7 +43,18 @@ if (!url) {
   process.exit(1);
 }
 
-const FILES = ["schema.sql", "workouts.sql"];
+async function filesToApply() {
+  let migrationFiles = [];
+  try {
+    migrationFiles = (await readdir(join(here, "migrations")))
+      .filter((file) => file.endsWith(".sql"))
+      .sort()
+      .map((file) => join("migrations", file));
+  } catch {
+    /* no migrations directory — fine */
+  }
+  return ["schema.sql", "workouts.sql", ...migrationFiles];
+}
 
 async function run() {
   const client = new pg.Client({
@@ -56,7 +68,7 @@ async function run() {
   console.log("Connected.\n");
 
   let hadError = false;
-  for (const file of FILES) {
+  for (const file of await filesToApply()) {
     const sql = await readFile(join(here, file), "utf8");
     process.stdout.write(`Applying ${file} … `);
     try {

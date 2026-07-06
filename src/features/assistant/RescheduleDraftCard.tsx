@@ -1,22 +1,50 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { CalendarClock, Check, X } from "lucide-react";
 import { toast } from "sonner";
 
 import type { RescheduleDraft } from "@/types/assistant";
+import type { ProposalChange } from "@/types/domain";
 import { useCreateProposal } from "@/hooks/useBrainProposals";
-import { Button } from "@/components/ui/button";
-import { DraftShell, ResolvedState } from "@/features/assistant/DraftShell";
+import { useUiStore } from "@/store/uiStore";
+import { DraftCard, ResolvedCard } from "@/features/assistant/DraftCard";
 
 export function RescheduleDraftCard({ draft }: { draft: RescheduleDraft }) {
   const createProposal = useCreateProposal();
+  const navigate = useNavigate();
+  const closeAssistant = useUiStore((s) => s.closeAssistant);
   const [state, setState] = useState<"draft" | "committed" | "dismissed">("draft");
+
+  function proposalChanges(): ProposalChange[] {
+    const taskId = draft.taskPatch?.taskId;
+    if ((draft.taskPatch || draft.dueAt) && taskId) {
+      const changes: ProposalChange[] = [
+        {
+          type: "task_patch",
+          taskId,
+          label: draft.changes[0] ?? "Apply Brain schedule suggestion",
+          patch: {
+            title: draft.taskPatch?.title,
+            description: draft.taskPatch?.description,
+            status: draft.taskPatch?.status,
+            priority: draft.taskPatch?.priority,
+            dueAt: draft.taskPatch?.dueAt ?? draft.dueAt ?? null,
+            tags: draft.taskPatch?.tags,
+          },
+        },
+        ...draft.changes.slice(1),
+      ];
+      return changes;
+    }
+    return draft.changes;
+  }
 
   async function confirm() {
     try {
       await createProposal.mutateAsync({
         title: draft.title,
         reason: draft.reason,
-        changes: draft.changes,
+        changes: proposalChanges(),
       });
       setState("committed");
       toast.success("Proposal sent to Brain Inbox.");
@@ -25,39 +53,51 @@ export function RescheduleDraftCard({ draft }: { draft: RescheduleDraft }) {
     }
   }
 
-  if (state === "committed")
-    return <ResolvedState icon={Check} tone="done" label="Proposal sent to Brain Inbox" />;
-  if (state === "dismissed")
-    return <ResolvedState icon={X} tone="muted" label="Reschedule draft discarded" />;
+  function open() {
+    closeAssistant();
+    navigate("/brain");
+  }
+
+  if (state === "committed") {
+    return (
+      <ResolvedCard
+        icon={Check}
+        tone="done"
+        accent="amber"
+        label="Proposal sent to Brain Inbox"
+        onOpen={open}
+        openLabel="Open Inbox"
+      />
+    );
+  }
+  if (state === "dismissed") {
+    return <ResolvedCard icon={X} tone="muted" label="Reschedule draft discarded" />;
+  }
 
   return (
-    <DraftShell icon={CalendarClock} eyebrow="Reschedule proposal">
-      <div className="text-sm font-medium text-foreground">{draft.title}</div>
-      <p className="text-xs text-muted-foreground">{draft.reason}</p>
+    <DraftCard
+      accent="amber"
+      icon={CalendarClock}
+      label="Reschedule plan"
+      onDiscard={() => setState("dismissed")}
+      onConfirm={confirm}
+      confirmLabel="Confirm proposal"
+      pending={createProposal.isPending}
+    >
+      <div className="space-y-1">
+        <div className="text-sm font-semibold text-foreground">{draft.title}</div>
+        <p className="text-xs text-muted-foreground">{draft.reason}</p>
+      </div>
       {draft.changes.length > 0 && (
         <ul className="space-y-1">
           {draft.changes.map((c, i) => (
             <li key={i} className="flex gap-2 text-sm text-foreground">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-hidden />
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden />
               {c}
             </li>
           ))}
         </ul>
       )}
-
-      <div className="flex gap-2 pt-1">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setState("dismissed")}
-          disabled={createProposal.isPending}
-        >
-          Discard
-        </Button>
-        <Button size="sm" className="flex-1" onClick={confirm} disabled={createProposal.isPending}>
-          {createProposal.isPending ? "Sending…" : "Confirm proposal"}
-        </Button>
-      </div>
-    </DraftShell>
+    </DraftCard>
   );
 }

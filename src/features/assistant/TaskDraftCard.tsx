@@ -1,109 +1,158 @@
 import { useState } from "react";
-import { Check, ListPlus, X } from "lucide-react";
+import { CalendarClock, Check, ListPlus, X } from "lucide-react";
 import { toast } from "sonner";
 
 import type { TaskDraft } from "@/types/assistant";
 import type { CapturePayload } from "@/types/forms";
-import type { TaskArea, TaskPriority } from "@/types/domain";
 import { useCreateTask } from "@/hooks/useTasks";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/components/ui/button";
+import { useUiStore } from "@/store/uiStore";
 import { Badge } from "@/components/ui/badge";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { DraftShell, ResolvedState } from "@/features/assistant/DraftShell";
+import { PRIORITY_STYLES } from "@/lib/tokens";
+import { formatDue, formatEffort, formatTime } from "@/lib/dateUtils";
+import { cn } from "@/lib/utils";
+import { DraftCard, ResolvedCard } from "@/features/assistant/DraftCard";
 
-type Due = NonNullable<TaskDraft["due"]>;
+const MEETING_RE =
+  /\b(meeting|meet|sync|call|1:1|one[- ]?on[- ]?one|stand-?up|huddle|interview|appointment|catch[- ]?up|demo|review)\b/i;
+
+/** Meetings are stored as tasks; we just give them a calendar-flavored card. */
+function isMeetingDraft(draft: TaskDraft): boolean {
+  const hay = `${draft.title} ${draft.description ?? ""} ${(draft.tags ?? []).join(" ")}`;
+  return MEETING_RE.test(hay);
+}
+
+function timeRange(dueAt: string, effortMinutes?: number | null): string {
+  const start = formatTime(dueAt);
+  if (!start) return "";
+  if (!effortMinutes || effortMinutes <= 0) return start;
+  const end = formatTime(new Date(new Date(dueAt).getTime() + effortMinutes * 60_000).toISOString());
+  return end ? `${start} – ${end}` : start;
+}
 
 export function TaskDraftCard({ draft }: { draft: TaskDraft }) {
   const create = useCreateTask();
+  const openTask = useUiStore((s) => s.openTask);
+  const closeAssistant = useUiStore((s) => s.closeAssistant);
   const [state, setState] = useState<"draft" | "committed" | "dismissed">("draft");
+  const [createdId, setCreatedId] = useState<string | null>(null);
 
-  const [title, setTitle] = useState(draft.title);
-  const [description, setDescription] = useState(draft.description ?? "");
-  const [area, setArea] = useState<TaskArea>(draft.area);
-  const [due, setDue] = useState<Due>(draft.due ?? (draft.dueAt ? "today" : "backlog"));
-  const [priority, setPriority] = useState<TaskPriority>(draft.priority ?? "Medium");
+  const meeting = isMeetingDraft(draft);
+  const title = draft.title.trim();
 
   async function confirm() {
-    if (!title.trim()) {
-      toast.error("Give the task a title.");
+    if (!title) {
+      toast.error("This draft has no title.");
       return;
     }
     const payload: CapturePayload = {
-      title: title.trim(),
-      description: description.trim() || null,
-      area,
-      due,
+      title,
+      description: draft.description?.trim() || null,
+      area: draft.area,
+      due: draft.due ?? (draft.dueAt ? "today" : "backlog"),
       dueAt: draft.dueAt ?? null,
-      streamId: area === "Work" ? (draft.streamId ?? null) : null,
+      streamId: draft.streamId ?? null,
       projectId: draft.projectId ?? null,
       goalId: draft.goalId ?? null,
-      priority,
+      assigneeId: draft.assigneeId ?? null,
+      priority: draft.priority ?? "Medium",
       effortMinutes: draft.effortMinutes ?? null,
       tags: draft.tags ?? [],
     };
     try {
-      await create.mutateAsync(payload);
+      const created = await create.mutateAsync(payload);
+      setCreatedId(created.id);
       setState("committed");
-      toast.success("Task added.");
+      toast.success(meeting ? "Meeting added." : "Task added.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't add the task.");
     }
   }
 
-  if (state === "committed") return <ResolvedState icon={Check} tone="done" label={`Added “${title.trim()}”`} />;
-  if (state === "dismissed") return <ResolvedState icon={X} tone="muted" label="Task draft discarded" />;
+  function open() {
+    if (!createdId) return;
+    closeAssistant();
+    openTask(createdId);
+  }
+
+  if (state === "committed") {
+    const when = draft.dueAt ? ` · ${formatDue(draft.dueAt)} ${formatTime(draft.dueAt)}`.trimEnd() : "";
+    return (
+      <ResolvedCard
+        icon={Check}
+        tone="done"
+        accent={meeting ? "violet" : "blue"}
+        label={`${meeting ? "Meeting" : "Task"} added: ${title}${when}`}
+        onOpen={open}
+      />
+    );
+  }
+  if (state === "dismissed") {
+    return <ResolvedCard icon={X} tone="muted" label={`${meeting ? "Meeting" : "Task"} draft discarded`} />;
+  }
+
+  const priorityBadge =
+    draft.priority ? <Badge className={cn(PRIORITY_STYLES[draft.priority])}>{draft.priority}</Badge> : null;
 
   return (
-    <DraftShell icon={ListPlus} eyebrow="Task draft">
-      <Input
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        className="font-medium"
-        placeholder="Task title"
-      />
-      <Textarea
-        value={description}
-        onChange={(e) => setDescription(e.target.value)}
-        placeholder="Add a short description…"
-        className="min-h-[56px] text-sm"
-      />
-
-      <div className="flex flex-wrap gap-2">
-        <ToggleGroup type="single" value={area} onValueChange={(v) => v && setArea(v as TaskArea)} size="sm">
-          <ToggleGroupItem value="Work">Work</ToggleGroupItem>
-          <ToggleGroupItem value="Personal">Personal</ToggleGroupItem>
-        </ToggleGroup>
-        <ToggleGroup type="single" value={priority} onValueChange={(v) => v && setPriority(v as TaskPriority)} size="sm">
-          <ToggleGroupItem value="High">High</ToggleGroupItem>
-          <ToggleGroupItem value="Medium">Med</ToggleGroupItem>
-          <ToggleGroupItem value="Low">Low</ToggleGroupItem>
-        </ToggleGroup>
-      </div>
-
-      <ToggleGroup type="single" value={due} onValueChange={(v) => v && setDue(v as Due)} size="sm">
-        <ToggleGroupItem value="today">Today</ToggleGroupItem>
-        <ToggleGroupItem value="tomorrow">Tomorrow</ToggleGroupItem>
-        <ToggleGroupItem value="backlog">Backlog</ToggleGroupItem>
-      </ToggleGroup>
-
-      {(draft.projectId || draft.goalId || (draft.effortMinutes ?? 0) > 0) && (
-        <div className="flex flex-wrap gap-1.5">
-          {draft.projectId && <Badge variant="neutral">Project linked</Badge>}
-          {draft.goalId && <Badge variant="neutral">Goal linked</Badge>}
-          {(draft.effortMinutes ?? 0) > 0 && <Badge variant="neutral">~{draft.effortMinutes}m</Badge>}
+    <DraftCard
+      accent={meeting ? "violet" : "blue"}
+      icon={meeting ? CalendarClock : ListPlus}
+      label={meeting ? "Meeting" : "New task"}
+      headerMeta={priorityBadge}
+      onDiscard={() => setState("dismissed")}
+      onConfirm={confirm}
+      confirmLabel={meeting ? "Add to schedule" : "Confirm & add"}
+      pending={create.isPending}
+    >
+      {meeting && draft.dueAt ? (
+        <div className="flex items-start gap-3">
+          <CalendarBlock dueAt={draft.dueAt} />
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="text-sm font-semibold text-foreground">{title}</div>
+            <div className="text-xs font-medium text-violet-700">
+              {formatDue(draft.dueAt)} · {timeRange(draft.dueAt, draft.effortMinutes)}
+            </div>
+            {draft.description && (
+              <p className="line-clamp-2 text-xs text-muted-foreground">{draft.description}</p>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          <div className="text-sm font-semibold text-foreground">{title}</div>
+          {draft.description && <p className="text-xs text-muted-foreground">{draft.description}</p>}
         </div>
       )}
 
-      <div className="flex gap-2 pt-1">
-        <Button variant="ghost" size="sm" onClick={() => setState("dismissed")} disabled={create.isPending}>
-          Discard
-        </Button>
-        <Button size="sm" className="flex-1" onClick={confirm} disabled={create.isPending}>
-          {create.isPending ? "Adding…" : "Confirm & add"}
-        </Button>
+      <div className="flex flex-wrap gap-1.5">
+        <Badge variant="neutral">{draft.area}</Badge>
+        {!meeting && draft.dueAt && <Badge variant="primary">{timeRange(draft.dueAt, draft.effortMinutes)}</Badge>}
+        {draft.dueAt ? (
+          <Badge variant="neutral">{formatDue(draft.dueAt)}</Badge>
+        ) : (
+          draft.due && <Badge variant="neutral">{draft.due}</Badge>
+        )}
+        {formatEffort(draft.effortMinutes) && <Badge variant="neutral">{formatEffort(draft.effortMinutes)}</Badge>}
+        {(draft.assigneeName || draft.assigneeId) && (
+          <Badge variant="neutral">Owner: {draft.assigneeName ?? "Selected person"}</Badge>
+        )}
+        {draft.projectId && <Badge variant="neutral">Project linked</Badge>}
+        {draft.goalId && <Badge variant="neutral">Goal linked</Badge>}
       </div>
-    </DraftShell>
+    </DraftCard>
+  );
+}
+
+/** Compact calendar tile: weekday over a big day number. */
+function CalendarBlock({ dueAt }: { dueAt: string }) {
+  const d = new Date(dueAt);
+  const valid = !Number.isNaN(d.getTime());
+  const weekday = valid ? d.toLocaleDateString(undefined, { weekday: "short" }) : "—";
+  const day = valid ? d.getDate() : "–";
+  return (
+    <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-violet-200 bg-violet-50">
+      <span className="text-[9px] font-semibold uppercase tracking-wide text-violet-600">{weekday}</span>
+      <span className="text-lg font-bold leading-none text-violet-700">{day}</span>
+    </div>
   );
 }

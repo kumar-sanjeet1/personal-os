@@ -21,6 +21,7 @@ load_env() {
   source "$ENV_FILE"
   set +a
 
+  export PATH="$HOME/.npm-global/bin:$PATH"
   : "${BRAIN_HOST:=127.0.0.1}"
   : "${BRAIN_PORT:=8787}"
   : "${OPENCLAW_MCP_NAME:=orbit-brain}"

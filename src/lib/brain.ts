@@ -74,7 +74,22 @@ export function fetchWeeklyReview(
 }
 
 export function fetchReschedule(
-  task: { id?: string; title: string; area?: string; due?: string; project?: string },
+  task: {
+    id?: string;
+    title: string;
+    description?: string | null;
+    status?: string;
+    priority?: string;
+    effort?: string;
+    effortMinutes?: number | null;
+    area?: string;
+    due?: string;
+    dueAt?: string | null;
+    project?: string;
+    stream?: string;
+    owner?: string;
+    assigneeId?: string | null;
+  },
   reason: string,
   context: BrainContext,
 ): Promise<RescheduleDraft> {

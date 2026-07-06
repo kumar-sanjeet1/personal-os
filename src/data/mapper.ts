@@ -17,6 +17,16 @@ import type {
   ExerciseRow,
   WorkoutSessionRow,
   WorkoutSetRow,
+  GoalPlanRow,
+  GoalPlanRevisionRow,
+  CoachNotificationRow,
+  WorkspaceProposalRow,
+  WorkspaceProposalItemRow,
+  WorkspaceCommentRow,
+  WorkspaceEventRow,
+  StreamKnowledgeRow,
+  StreamKnowledgeUpdateProposalRow,
+  StreamKnowledgeEventRow,
 } from "@/types/database";
 import type {
   Task,
@@ -34,6 +44,19 @@ import type {
   Exercise,
   WorkoutSession,
   WorkoutSet,
+  GoalPlan,
+  GoalPlanRevision,
+  ProposalChange,
+  CoachNotification,
+  CoachNotificationSeverity,
+  CoachNotificationStatus,
+  WorkspaceProposal,
+  WorkspaceProposalItem,
+  WorkspaceComment,
+  WorkspaceEvent,
+  StreamKnowledge,
+  StreamKnowledgeUpdateProposal,
+  StreamKnowledgeEvent,
 } from "@/types/domain";
 import { formatDue, formatTime, formatEffort } from "@/lib/dateUtils";
 
@@ -83,7 +106,7 @@ type NamedRef = { id: string; name: string } | null;
 type TitledRef = { id: string; title: string } | null;
 
 export type TaskRowJoined = TaskRow & {
-  stream?: NamedRef;
+  stream?: ({ id: string; name: string; area?: { kind: string } | null }) | null;
   project?: NamedRef;
   goal?: TitledRef;
   assignee?: NamedRef;
@@ -99,13 +122,21 @@ export function dbTaskToUi(row: TaskRowJoined): Task {
     id: row.id,
     title: row.title,
     description: row.description ?? null,
-    // Heuristic that matches the capture flow: Work tasks carry a company stream,
-    // Personal tasks do not.
-    area: row.stream_id ? "Work" : "Personal",
+    // Area is the task's stream's area kind. A Personal task may live under a
+    // personal-area stream; only fall back to the stream_id heuristic when the
+    // joined area kind is unavailable.
+    area:
+      row.stream?.area?.kind === "personal"
+        ? "Personal"
+        : row.stream?.area?.kind === "work"
+          ? "Work"
+          : row.stream_id
+            ? "Work"
+            : "Personal",
     stream: row.stream?.name ?? "",
     project: row.project?.name ?? "",
     priority: dbPriorityToUi(row.priority),
-    owner: row.assignee?.name ?? "You",
+    owner: row.assignee?.name ?? "Sanjeet",
     due: formatDue(row.due_at),
     time: formatTime(row.due_at),
     effort: formatEffort(row.effort_minutes),
@@ -136,11 +167,21 @@ export function dbGoalToUi(row: GoalRowJoined): Goal {
     targetDate: row.target_date,
     tags: row.tags ?? [],
     progress,
+    streamId: row.stream_id ?? null,
+    projectId: row.project_id ?? null,
   };
 }
 
-export function dbStreamToUi(row: StreamRow): Stream {
-  return { id: row.id, name: row.name, color: row.color, areaId: row.area_id };
+export type StreamRowJoined = StreamRow & {
+  area?: { id: string; name: string; kind: string } | null;
+};
+
+export function dbStreamToUi(row: StreamRow | StreamRowJoined): Stream {
+  const joined = row as StreamRowJoined;
+  const kind = joined.area?.kind;
+  const areaKind: "work" | "personal" | null =
+    kind === "work" ? "work" : kind === "personal" ? "personal" : null;
+  return { id: row.id, name: row.name, color: row.color, areaId: row.area_id, areaKind };
 }
 
 export function dbProjectToUi(row: ProjectRow): Project {
@@ -166,19 +207,50 @@ export function dbHabitToUi(row: HabitRow): Habit {
 }
 
 export function dbPersonToUi(row: PersonRow): Person {
+  const role = row.role ?? "";
+  const roleKey = role.match(/^agent:?\s*([a-z0-9._-]+)?/i)?.[1] ?? null;
+  const inferredAgent = row.kind === "agent" || /^agent\b/i.test(role) || /\bagent\b/i.test(row.name);
+  const agentKey =
+    row.agent_key ??
+    roleKey ??
+    (inferredAgent
+      ? row.name
+          .toLowerCase()
+          .replace(/agent$/i, "")
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "") || null
+      : null);
   return {
     id: row.id,
     name: row.name,
     role: row.role,
     notes: row.notes,
     followUpAt: row.follow_up_at,
+    kind: row.kind ?? (inferredAgent ? "agent" : "human"),
+    agentKey,
+    status: row.status ?? "idle",
+    capabilities: row.capabilities ?? [],
+    lastSeenAt: row.last_seen_at ?? null,
   };
 }
 
 export function dbProposalToUi(row: ProposalRow): Proposal {
-  let changes: string[] = [];
+  let changes: ProposalChange[] = [];
   if (Array.isArray(row.changes)) {
-    changes = row.changes.map((c) => (typeof c === "string" ? c : JSON.stringify(c)));
+    changes = row.changes.map((c) => {
+      if (typeof c === "string") return c;
+      if (
+        c &&
+        typeof c === "object" &&
+        !Array.isArray(c) &&
+        (c as { type?: unknown }).type === "task_patch" &&
+        typeof (c as { taskId?: unknown }).taskId === "string" &&
+        typeof (c as { label?: unknown }).label === "string"
+      ) {
+        return c as ProposalChange;
+      }
+      return JSON.stringify(c);
+    });
   }
   return {
     id: row.id,
@@ -189,6 +261,202 @@ export function dbProposalToUi(row: ProposalRow): Proposal {
   };
 }
 
+function jsonStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === "string" ? item : JSON.stringify(item)))
+    .filter((item) => item.trim().length > 0);
+}
+
+function jsonObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+export function dbWorkspaceItemToUi(row: WorkspaceProposalItemRow): WorkspaceProposalItem {
+  return {
+    id: row.id,
+    proposalId: row.proposal_id,
+    title: row.title,
+    description: row.description,
+    priority: dbPriorityToUi(row.priority),
+    effortMinutes: row.effort_minutes,
+    suggestedAssigneeId: row.suggested_assignee_id,
+    suggestedAgentKey: row.suggested_agent_key,
+    streamId: row.stream_id,
+    projectId: row.project_id,
+    goalId: row.goal_id,
+    tags: row.tags ?? [],
+    sortOrder: row.sort_order,
+    approvedAt: row.approved_at,
+    convertedTaskId: row.converted_task_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function dbWorkspaceCommentToUi(row: WorkspaceCommentRow): WorkspaceComment {
+  return {
+    id: row.id,
+    proposalId: row.proposal_id,
+    authorUserId: row.author_user_id,
+    authorAgentKey: row.author_agent_key,
+    authorName: row.author_name,
+    authorRole: row.author_role,
+    body: row.body,
+    source: row.source,
+    createdAt: row.created_at,
+  };
+}
+
+export function dbWorkspaceEventToUi(row: WorkspaceEventRow): WorkspaceEvent {
+  return {
+    id: row.id,
+    proposalId: row.proposal_id,
+    eventType: row.event_type,
+    note: row.note,
+    source: row.source,
+    actorUserId: row.actor_user_id,
+    actorAgentKey: row.actor_agent_key,
+    actorName: row.actor_name,
+    actorRole: row.actor_role,
+    actorSource: row.actor_source,
+    createdAt: row.created_at,
+  };
+}
+
+export function dbWorkspaceProposalToUi(
+  row: WorkspaceProposalRow,
+  items: WorkspaceProposalItemRow[] = [],
+  comments: WorkspaceCommentRow[] = [],
+  events: WorkspaceEventRow[] = [],
+): WorkspaceProposal {
+  return {
+    id: row.id,
+    title: row.title,
+    summary: row.summary,
+    status: row.status,
+    priority: dbPriorityToUi(row.priority),
+    sourceAgentKey: row.source_agent_key,
+    sourceChannel: row.source_channel,
+    area: row.area,
+    streamId: row.stream_id,
+    projectId: row.project_id,
+    clientName: row.client_name,
+    productName: row.product_name,
+    impact: row.impact,
+    evidence: jsonStringList(row.evidence),
+    risks: jsonStringList(row.risks),
+    planMd: row.plan_md,
+    expectedOutcome: row.expected_outcome,
+    metadata: jsonObject(row.metadata),
+    approvedAt: row.approved_at,
+    rejectedAt: row.rejected_at,
+    convertedAt: row.converted_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    items: items.map(dbWorkspaceItemToUi).sort((a, b) => a.sortOrder - b.sortOrder),
+    comments: comments.map(dbWorkspaceCommentToUi),
+    events: events.map(dbWorkspaceEventToUi),
+  };
+}
+
+export function dbStreamKnowledgeToUi(row: StreamKnowledgeRow): StreamKnowledge {
+  return {
+    id: row.id,
+    streamId: row.stream_id,
+    title: row.title,
+    summary: row.summary,
+    bodyMd: row.body_md,
+    version: row.version,
+    source: row.source,
+    updatedByUserId: row.updated_by_user_id,
+    updatedByAgentKey: row.updated_by_agent_key,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function dbStreamKnowledgeUpdateProposalToUi(
+  row: StreamKnowledgeUpdateProposalRow,
+): StreamKnowledgeUpdateProposal {
+  return {
+    id: row.id,
+    streamId: row.stream_id,
+    knowledgeId: row.knowledge_id,
+    status: row.status,
+    patchMd: row.patch_md,
+    reason: row.reason,
+    source: row.source,
+    sourceTaskId: row.source_task_id,
+    sourceProposalId: row.source_proposal_id,
+    authorUserId: row.author_user_id,
+    authorAgentKey: row.author_agent_key,
+    authorName: row.author_name,
+    authorRole: row.author_role,
+    decidedByUserId: row.decided_by_user_id,
+    decidedAt: row.decided_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function dbStreamKnowledgeEventToUi(row: StreamKnowledgeEventRow): StreamKnowledgeEvent {
+  return {
+    id: row.id,
+    streamId: row.stream_id,
+    knowledgeId: row.knowledge_id,
+    updateProposalId: row.update_proposal_id,
+    eventType: row.event_type,
+    note: row.note,
+    patchMd: row.patch_md,
+    beforeVersion: row.before_version,
+    afterVersion: row.after_version,
+    source: row.source,
+    sourceTaskId: row.source_task_id,
+    sourceProposalId: row.source_proposal_id,
+    authorUserId: row.author_user_id,
+    authorAgentKey: row.author_agent_key,
+    authorName: row.author_name,
+    authorRole: row.author_role,
+    createdAt: row.created_at,
+  };
+}
+
+function coachSeverity(value: string): CoachNotificationSeverity {
+  return value === "urgent" || value === "warning" || value === "success" ? value : "info";
+}
+
+function coachStatus(value: string): CoachNotificationStatus {
+  return value === "read" || value === "dismissed" ? value : "unread";
+}
+
+export function dbCoachNotificationToUi(row: CoachNotificationRow): CoachNotification {
+  const metadata =
+    row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata)
+      ? (row.metadata as Record<string, unknown>)
+      : {};
+  return {
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    body: row.body,
+    severity: coachSeverity(row.severity),
+    status: coachStatus(row.status),
+    area: row.area,
+    entityType: row.entity_type,
+    entityId: row.entity_id,
+    actionUrl: row.action_url,
+    fingerprint: row.fingerprint,
+    metadata,
+    dueAt: row.due_at,
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 export function dbEventToUi(row: TaskEventRow): TaskEvent {
   return {
     id: row.id,
@@ -196,6 +464,11 @@ export function dbEventToUi(row: TaskEventRow): TaskEvent {
     eventType: row.event_type,
     note: row.note,
     source: row.source,
+    actorUserId: row.actor_user_id,
+    actorAgentKey: row.actor_agent_key,
+    actorName: row.actor_name,
+    actorRole: row.actor_role,
+    actorSource: row.actor_source,
     createdAt: row.created_at,
   };
 }
@@ -258,6 +531,34 @@ export function dbReviewToUi(row: ReviewRow): Review {
     periodStart: row.period_start,
     content,
     approvedAt: row.approved_at,
+    createdAt: row.created_at,
+  };
+}
+
+// --- goal plans (GP feature) -------------------------------------------------
+
+export function dbGoalPlanToUi(row: GoalPlanRow): GoalPlan {
+  return {
+    id: row.id,
+    goalId: row.goal_id,
+    contentMd: row.content_md,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function dbGoalPlanRevisionToUi(row: GoalPlanRevisionRow): GoalPlanRevision {
+  return {
+    id: row.id,
+    goalId: row.goal_id,
+    contentMd: row.content_md,
+    note: row.note,
+    source: row.source,
+    actorUserId: row.actor_user_id,
+    actorAgentKey: row.actor_agent_key,
+    actorName: row.actor_name,
+    actorRole: row.actor_role,
+    actorSource: row.actor_source,
     createdAt: row.created_at,
   };
 }
