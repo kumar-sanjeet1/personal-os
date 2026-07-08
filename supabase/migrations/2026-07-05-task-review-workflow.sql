@@ -22,8 +22,7 @@ exception
 end $$;
 
 create index if not exists tasks_review_status_idx
-  on public.tasks (owner_id, status, review_requested_at desc)
-  where status = 'review';
+  on public.tasks (owner_id, status, review_requested_at desc);
 
 create index if not exists tasks_completed_by_person_idx
   on public.tasks (completed_by_person_id)
