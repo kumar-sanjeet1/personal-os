@@ -40,6 +40,7 @@ export type TaskFilters = {
   area?: "Work" | "Personal";
   /** No due date and not done — the Backlog. */
   backlog?: boolean;
+  goalId?: string;
 };
 
 function startOfToday(): Date {
@@ -111,13 +112,14 @@ export async function fetchTasks(filters: TaskFilters = {}): Promise<Task[]> {
   }
   if (filters.projectId) q = q.eq("project_id", filters.projectId);
   if (filters.streamId) q = q.eq("stream_id", filters.streamId);
+  if (filters.goalId) q = q.eq("goal_id", filters.goalId);
   // NOTE: `area` is filtered client-side after mapping (below). It's the task's
   // stream's area kind — a Personal task may live under a personal-area stream,
   // so `stream_id IS NULL/NOT NULL` is no longer a correct proxy for area.
   if (filters.assignedToOthers) q = q.not("assignee_id", "is", null);
 
   if (filters.backlog) {
-    q = q.is("due_at", null).neq("status", "done");
+    q = q.is("due_at", null).not("status", "in", "(done,skipped)");
   }
   if (filters.dueToday) {
     const start = startOfToday();

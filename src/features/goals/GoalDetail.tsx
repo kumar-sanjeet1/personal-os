@@ -1,26 +1,62 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
+import { AlertCircle, CheckCircle2, CircleDot, ShieldAlert } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
 import { useDeleteGoal, useGoals } from "@/hooks/useGoals";
 import { useGoalPlan, useGoalPlanRevisions, useUpsertGoalPlan } from "@/hooks/useGoalPlan";
+import { useTasks } from "@/hooks/useTasks";
 import { Markdown } from "@/components/shared/Markdown";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { SectionHeader } from "@/components/shared/SectionHeader";
 import { ProgressRing } from "@/components/shared/ProgressRing";
+import { TaskCard } from "@/components/shared/TaskCard";
+import { TaskListSkeleton } from "@/components/shared/TaskCardSkeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
 import { ContextBrainButton } from "@/features/assistant/ContextBrainButton";
-import { formatDue } from "@/lib/dateUtils";
+import { ScopedCaptureBar } from "@/features/area/ScopedCaptureBar";
+import { formatDue, isOverdue } from "@/lib/dateUtils";
 import { attributionLabel } from "@/lib/actor";
+import { isActiveTask, isPreviousTask, sortByUrgency } from "@/lib/commandCenter";
+import { cn } from "@/lib/utils";
 
 function sourceBadgeLabel(source: string): string {
   if (source === "pwa") return "You";
   if (source === "pwa_chat") return "Chat";
   if (source === "mcp") return "AI";
   return source;
+}
+
+function GoalTaskStat({
+  icon: Icon,
+  label,
+  value,
+  urgent = false,
+}: {
+  icon: LucideIcon;
+  label: string;
+  value: number;
+  urgent?: boolean;
+}) {
+  return (
+    <div className={cn("rounded-2xl border bg-card p-3 shadow-card", urgent && value > 0 && "border-red-200 bg-red-50/70")}>
+      <div className={cn("flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground", urgent && value > 0 && "text-orbit-urgent")}>
+        <Icon className="h-3.5 w-3.5" aria-hidden />
+        {label}
+      </div>
+      <div className="mt-1 text-xl font-semibold text-foreground">{value}</div>
+    </div>
+  );
 }
 
 export function GoalDetail() {
@@ -32,6 +68,7 @@ export function GoalDetail() {
 
   const { data: plan } = useGoalPlan(goalId!);
   const { data: revisions } = useGoalPlanRevisions(goalId!);
+  const { data: linkedTasks, isLoading: tasksLoading } = useTasks({ goalId: goalId! });
   const upsert = useUpsertGoalPlan(goalId!);
   const deleteGoal = useDeleteGoal();
 
@@ -70,6 +107,17 @@ export function GoalDetail() {
   const isWork = goal.area === "Work";
   const hasMetric = goal.targetValue != null;
   const current = goal.currentValue ?? 0;
+  const goalTasks = linkedTasks ?? [];
+  const activeTasks = sortByUrgency(goalTasks.filter(isActiveTask));
+  const previousTasks = goalTasks
+    .filter(isPreviousTask)
+    .sort((a, b) => {
+      const aTime = a.dueAt ? new Date(a.dueAt).getTime() : 0;
+      const bTime = b.dueAt ? new Date(b.dueAt).getTime() : 0;
+      return bTime - aTime;
+    });
+  const overdueCount = activeTasks.filter((task) => isOverdue(task.dueAt)).length;
+  const blockedCount = activeTasks.filter((task) => task.status === "blocked").length;
 
   function handleEditOpen() {
     setDraft(plan?.contentMd ?? "");
@@ -177,6 +225,22 @@ export function GoalDetail() {
         </CardContent>
       </Card>
 
+      <ScopedCaptureBar
+        reference={{
+          kind: "goal",
+          id: goal.id,
+          name: goal.title,
+          area: isWork ? "work" : "personal",
+          streamId: goal.streamId,
+          projectId: goal.projectId,
+        }}
+        area={isWork ? "Work" : "Personal"}
+        streamId={goal.streamId}
+        projectId={goal.projectId}
+        goalId={goal.id}
+        placeholder={`Add task for ${goal.title}…`}
+      />
+
       {/* Plan section */}
       <div>
         <SectionHeader title="Plan" action={!editing ? editButton : undefined} />
@@ -237,6 +301,49 @@ export function GoalDetail() {
                 Cancel
               </Button>
             </div>
+          </div>
+        )}
+      </div>
+
+      <div>
+        <SectionHeader title="Attached Tasks" />
+
+        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <GoalTaskStat icon={CircleDot} label="Active" value={activeTasks.length} />
+          <GoalTaskStat icon={ShieldAlert} label="Blocked" value={blockedCount} urgent />
+          <GoalTaskStat icon={AlertCircle} label="Overdue" value={overdueCount} urgent />
+          <GoalTaskStat icon={CheckCircle2} label="Done / skipped" value={previousTasks.length} />
+        </div>
+
+        {tasksLoading ? (
+          <TaskListSkeleton count={3} />
+        ) : activeTasks.length > 0 ? (
+          <div className="space-y-2.5">
+            {activeTasks.map((task) => (
+              <TaskCard key={task.id} task={task} />
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            title="No active tasks attached"
+            hint="Add the next step here so this goal has visible execution."
+          />
+        )}
+
+        {!tasksLoading && previousTasks.length > 0 && (
+          <div className="mt-3">
+            <Accordion type="single" collapsible>
+              <AccordionItem value="previous">
+                <AccordionTrigger>Completed / skipped ({previousTasks.length})</AccordionTrigger>
+                <AccordionContent>
+                  <div className="space-y-2.5">
+                    {previousTasks.map((task) => (
+                      <TaskCard key={task.id} task={task} />
+                    ))}
+                  </div>
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
           </div>
         )}
       </div>

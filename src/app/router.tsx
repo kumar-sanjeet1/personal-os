@@ -27,6 +27,9 @@ const GoalDetail = lazy(() =>
 const BacklogPage = lazy(() =>
   import("@/features/backlog/BacklogPage").then((m) => ({ default: m.BacklogPage })),
 );
+const CompletedPage = lazy(() =>
+  import("@/features/completed/CompletedPage").then((m) => ({ default: m.CompletedPage })),
+);
 const PeoplePage = lazy(() => import("@/features/people/PeoplePage").then((m) => ({ default: m.PeoplePage })));
 const ReviewsPage = lazy(() =>
   import("@/features/reviews/ReviewsPage").then((m) => ({ default: m.ReviewsPage })),
@@ -68,6 +71,7 @@ export const router = createBrowserRouter([
       { path: "goals", element: lazyPage(<GoalsPage />) },
       { path: "goals/:goalId", element: lazyPage(<GoalDetail />) },
       { path: "backlog", element: lazyPage(<BacklogPage />) },
+      { path: "completed", element: lazyPage(<CompletedPage />) },
       { path: "people", element: lazyPage(<PeoplePage />) },
       { path: "reviews", element: lazyPage(<OwnerOnlyRoute><ReviewsPage /></OwnerOnlyRoute>) },
       { path: "brain", element: lazyPage(<BrainPage />) },

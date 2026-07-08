@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { Inbox } from "lucide-react";
 
 import { useBacklog } from "@/hooks/useBacklog";
@@ -23,7 +24,14 @@ export function BacklogPage() {
       <SectionHeader
         eyebrow="Someday / unscheduled"
         title="Backlog"
-        action={<BacklogFilters value={area} onChange={setArea} />}
+        action={
+          <div className="flex items-center gap-2">
+            <Link to="/completed" className="text-xs font-semibold text-orbit-primary hover:underline">
+              Completed archive
+            </Link>
+            <BacklogFilters value={area} onChange={setArea} />
+          </div>
+        }
       />
 
       {isLoading ? (

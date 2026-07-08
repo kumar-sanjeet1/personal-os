@@ -10,6 +10,7 @@ export type NavId =
   | "personal"
   | "goals"
   | "backlog"
+  | "completed"
   | "people"
   | "reviews"
   | "brain";
