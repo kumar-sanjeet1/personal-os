@@ -9,7 +9,7 @@
 
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
-export type TaskStatusDB = "todo" | "in_progress" | "done" | "blocked" | "skipped";
+export type TaskStatusDB = "todo" | "in_progress" | "review" | "done" | "blocked" | "skipped";
 export type SourceChannel = "pwa" | "pwa_chat" | "mcp" | "external_api" | "import" | "system";
 export type ProposalStatusDB = "pending" | "approved" | "rejected";
 export type WorkspaceProposalStatusDB = "needs_review" | "discussing" | "approved" | "rejected" | "converted";
@@ -78,9 +78,9 @@ export interface Database {
         Relationships: [];
       };
       tasks: {
-        Row: { id: string; owner_id: string; project_id: string | null; stream_id: string | null; goal_id: string | null; assignee_id: string | null; title: string; description: string | null; status: TaskStatusDB; priority: string; due_at: string | null; effort_minutes: number | null; recurrence: Json | null; flexibility: string; tags: string[]; embedding: string | null; created_at: string; updated_at: string };
-        Insert: { id?: string; owner_id: string; project_id?: string | null; stream_id?: string | null; goal_id?: string | null; assignee_id?: string | null; title: string; description?: string | null; status?: TaskStatusDB; priority?: string; due_at?: string | null; effort_minutes?: number | null; recurrence?: Json | null; flexibility?: string; tags?: string[]; embedding?: string | null; created_at?: string; updated_at?: string };
-        Update: { id?: string; owner_id?: string; project_id?: string | null; stream_id?: string | null; goal_id?: string | null; assignee_id?: string | null; title?: string; description?: string | null; status?: TaskStatusDB; priority?: string; due_at?: string | null; effort_minutes?: number | null; recurrence?: Json | null; flexibility?: string; tags?: string[]; embedding?: string | null; created_at?: string; updated_at?: string };
+        Row: { id: string; owner_id: string; project_id: string | null; stream_id: string | null; goal_id: string | null; assignee_id: string | null; title: string; description: string | null; status: TaskStatusDB; priority: string; due_at: string | null; effort_minutes: number | null; recurrence: Json | null; flexibility: string; tags: string[]; embedding: string | null; review_requested_action: string | null; review_note: string | null; review_requested_at: string | null; reviewed_at: string | null; reviewed_by_user_id: string | null; completed_by_person_id: string | null; completed_by_agent_key: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; owner_id: string; project_id?: string | null; stream_id?: string | null; goal_id?: string | null; assignee_id?: string | null; title: string; description?: string | null; status?: TaskStatusDB; priority?: string; due_at?: string | null; effort_minutes?: number | null; recurrence?: Json | null; flexibility?: string; tags?: string[]; embedding?: string | null; review_requested_action?: string | null; review_note?: string | null; review_requested_at?: string | null; reviewed_at?: string | null; reviewed_by_user_id?: string | null; completed_by_person_id?: string | null; completed_by_agent_key?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; project_id?: string | null; stream_id?: string | null; goal_id?: string | null; assignee_id?: string | null; title?: string; description?: string | null; status?: TaskStatusDB; priority?: string; due_at?: string | null; effort_minutes?: number | null; recurrence?: Json | null; flexibility?: string; tags?: string[]; embedding?: string | null; review_requested_action?: string | null; review_note?: string | null; review_requested_at?: string | null; reviewed_at?: string | null; reviewed_by_user_id?: string | null; completed_by_person_id?: string | null; completed_by_agent_key?: string | null; created_at?: string; updated_at?: string };
         Relationships: [];
       };
       habits: {

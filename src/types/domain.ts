@@ -17,7 +17,7 @@ export type NavId =
 
 // NOTE: "skipped" is a real DB enum value (task_status). It was missing from the
 // prototype's UI type, which silently corrupted round-trips. It is included here.
-export type TaskStatus = "todo" | "progress" | "done" | "blocked" | "skipped";
+export type TaskStatus = "todo" | "progress" | "review" | "done" | "blocked" | "skipped";
 export type TaskPriority = "High" | "Medium" | "Low";
 export type TaskArea = "Work" | "Personal";
 export type TaskAction = "complete" | "postpone" | "skip" | "blocked" | "note";
@@ -47,6 +47,7 @@ export type Task = {
   time: string;
   /** Effort label (e.g. "45m"). */
   effort: string;
+  effortMinutes?: number | null;
   status: TaskStatus;
   tag?: string;
   goal?: string;
@@ -59,6 +60,13 @@ export type Task = {
   projectId?: string | null;
   goalId?: string | null;
   assigneeId?: string | null;
+  reviewRequestedAction?: "complete" | "skip" | null;
+  reviewNote?: string | null;
+  reviewRequestedAt?: string | null;
+  reviewedAt?: string | null;
+  reviewedByUserId?: string | null;
+  completedByPersonId?: string | null;
+  completedByAgentKey?: string | null;
 };
 
 export type Proposal = {
@@ -252,6 +260,16 @@ export type ProposalChange =
         effort_minutes?: number | null;
         assigneeId?: string | null;
         assignee_id?: string | null;
+        projectId?: string | null;
+        project_id?: string | null;
+        streamId?: string | null;
+        stream_id?: string | null;
+        goalId?: string | null;
+        goal_id?: string | null;
+        reviewRequestedAction?: "complete" | "skip" | null;
+        review_requested_action?: "complete" | "skip" | null;
+        reviewNote?: string | null;
+        review_note?: string | null;
         tags?: string[];
       };
     };

@@ -17,7 +17,7 @@ export type CoachRunResult = {
 
 type CoachDraft = Omit<CoachNotificationInsert, "owner_id">;
 
-const ACTIVE_TASK_STATUSES = new Set(["todo", "progress", "blocked"]);
+const ACTIVE_TASK_STATUSES = new Set(["todo", "progress", "review", "blocked"]);
 const HOUR_MS = 60 * 60 * 1000;
 
 function startOfToday(): Date {

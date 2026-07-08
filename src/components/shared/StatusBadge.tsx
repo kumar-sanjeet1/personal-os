@@ -1,4 +1,4 @@
-import { Ban, Check, CircleDashed, CircleDot, SkipForward } from "lucide-react";
+import { Ban, Check, CircleDashed, CircleDot, ClipboardCheck, SkipForward } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 import { Badge, type BadgeProps } from "@/components/ui/badge";
@@ -8,6 +8,7 @@ import type { TaskStatus } from "@/types/domain";
 const STATUS_ICON: Record<TaskStatus, LucideIcon> = {
   todo: CircleDashed,
   progress: CircleDot,
+  review: ClipboardCheck,
   done: Check,
   blocked: Ban,
   skipped: SkipForward,
@@ -16,6 +17,7 @@ const STATUS_ICON: Record<TaskStatus, LucideIcon> = {
 const STATUS_VARIANT: Record<TaskStatus, NonNullable<BadgeProps["variant"]>> = {
   todo: "neutral",
   progress: "primary",
+  review: "warning",
   done: "success",
   blocked: "destructive",
   skipped: "neutral",

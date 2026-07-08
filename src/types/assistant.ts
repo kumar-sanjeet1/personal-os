@@ -71,7 +71,7 @@ export type RescheduleDraft = {
     taskId?: string;
     title?: string;
     description?: string | null;
-    status?: "todo" | "progress" | "done" | "blocked" | "skipped";
+    status?: "todo" | "progress" | "review" | "done" | "blocked" | "skipped";
     priority?: TaskPriority;
     dueAt?: string | null;
     effortMinutes?: number | null;

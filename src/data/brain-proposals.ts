@@ -48,7 +48,7 @@ function isTaskPatch(change: ProposalChange): change is TaskPatchChange {
 
 function statusForDb(status: unknown): TaskStatusDB | undefined {
   if (status === "progress" || status === "in_progress") return "in_progress";
-  if (status === "todo" || status === "done" || status === "blocked" || status === "skipped") return status;
+  if (status === "todo" || status === "review" || status === "done" || status === "blocked" || status === "skipped") return status;
   return undefined;
 }
 
@@ -64,6 +64,16 @@ function taskPatchForDb(change: TaskPatchChange) {
   if (change.patch.effort_minutes !== undefined) patch.effort_minutes = change.patch.effort_minutes;
   if (change.patch.assigneeId !== undefined) patch.assignee_id = change.patch.assigneeId;
   if (change.patch.assignee_id !== undefined) patch.assignee_id = change.patch.assignee_id;
+  if (change.patch.projectId !== undefined) patch.project_id = change.patch.projectId;
+  if (change.patch.project_id !== undefined) patch.project_id = change.patch.project_id;
+  if (change.patch.streamId !== undefined) patch.stream_id = change.patch.streamId;
+  if (change.patch.stream_id !== undefined) patch.stream_id = change.patch.stream_id;
+  if (change.patch.goalId !== undefined) patch.goal_id = change.patch.goalId;
+  if (change.patch.goal_id !== undefined) patch.goal_id = change.patch.goal_id;
+  if (change.patch.reviewRequestedAction !== undefined) patch.review_requested_action = change.patch.reviewRequestedAction;
+  if (change.patch.review_requested_action !== undefined) patch.review_requested_action = change.patch.review_requested_action;
+  if (change.patch.reviewNote !== undefined) patch.review_note = change.patch.reviewNote;
+  if (change.patch.review_note !== undefined) patch.review_note = change.patch.review_note;
   if (Array.isArray(change.patch.tags)) patch.tags = change.patch.tags;
   Object.keys(patch).forEach((key) => {
     if (patch[key as keyof TaskUpdate] === undefined) delete patch[key as keyof TaskUpdate];

@@ -60,7 +60,7 @@ export function TaskUpdateDraftCard({ draft }: { draft: TaskUpdateDraft }) {
     draft.effortMinutes != null && { icon: Timer, label: `Effort: ${draft.effortMinutes}m` },
     draft.assigneeId !== undefined && {
       icon: UserRound,
-      label: draft.assigneeId ? `Owner: ${draft.assigneeName ?? "Selected person"}` : "Owner: Sanjeet",
+      label: draft.assigneeId ? `Worker: ${draft.assigneeName ?? "Selected person"}` : "Worker: Sanjeet",
     },
     draft.title && { icon: PencilLine, label: `Title: ${draft.title}` },
     draft.description && { icon: MessageSquarePlus, label: "Description update" },

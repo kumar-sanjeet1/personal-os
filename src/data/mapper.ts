@@ -64,6 +64,7 @@ import { formatDue, formatTime, formatEffort } from "@/lib/dateUtils";
 export const DB_STATUS_TO_UI: Record<TaskStatusDB, TaskStatus> = {
   todo: "todo",
   in_progress: "progress",
+  review: "review",
   done: "done",
   blocked: "blocked",
   skipped: "skipped",
@@ -72,6 +73,7 @@ export const DB_STATUS_TO_UI: Record<TaskStatusDB, TaskStatus> = {
 export const UI_STATUS_TO_DB: Record<TaskStatus, TaskStatusDB> = {
   todo: "todo",
   progress: "in_progress",
+  review: "review",
   done: "done",
   blocked: "blocked",
   skipped: "skipped",
@@ -140,6 +142,7 @@ export function dbTaskToUi(row: TaskRowJoined): Task {
     due: formatDue(row.due_at),
     time: formatTime(row.due_at),
     effort: formatEffort(row.effort_minutes),
+    effortMinutes: row.effort_minutes,
     status: DB_STATUS_TO_UI[row.status] ?? "todo",
     tag: row.tags?.[0],
     goal: row.goal?.title ?? undefined,
@@ -148,6 +151,16 @@ export function dbTaskToUi(row: TaskRowJoined): Task {
     projectId: row.project_id,
     goalId: row.goal_id,
     assigneeId: row.assignee_id,
+    reviewRequestedAction:
+      row.review_requested_action === "complete" || row.review_requested_action === "skip"
+        ? row.review_requested_action
+        : null,
+    reviewNote: row.review_note ?? null,
+    reviewRequestedAt: row.review_requested_at ?? null,
+    reviewedAt: row.reviewed_at ?? null,
+    reviewedByUserId: row.reviewed_by_user_id ?? null,
+    completedByPersonId: row.completed_by_person_id ?? null,
+    completedByAgentKey: row.completed_by_agent_key ?? null,
   };
 }
 

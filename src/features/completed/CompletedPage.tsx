@@ -72,7 +72,7 @@ export function CompletedPage() {
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search completed work by task, stream, project, goal, or owner..."
+            placeholder="Search completed work by task, stream, project, goal, or worker..."
             className="pl-9"
           />
         </div>

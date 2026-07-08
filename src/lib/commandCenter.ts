@@ -20,7 +20,7 @@ export type ProjectTaskGroup = {
   progress: number;
 };
 
-const ACTIVE_STATUSES = new Set(["todo", "progress", "blocked"]);
+const ACTIVE_STATUSES = new Set(["todo", "progress", "review", "blocked"]);
 const PREVIOUS_STATUSES = new Set(["done", "skipped"]);
 const PRIORITY_WEIGHT: Record<Task["priority"], number> = { High: 35, Medium: 18, Low: 8 };
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;

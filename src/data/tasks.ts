@@ -200,7 +200,17 @@ export async function mutateTask(
 }
 
 export function completeTask(id: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
-  return mutateTask(id, { status: "done" }, { eventType: "completed", note, after: { status: "done" }, actor });
+  return mutateTask(
+    id,
+    {
+      status: "done",
+      review_requested_action: null,
+      review_note: null,
+      reviewed_at: new Date().toISOString(),
+      reviewed_by_user_id: actor?.actorUserId ?? null,
+    },
+    { eventType: "completed", note, after: { status: "done" }, actor },
+  );
 }
 
 export function blockTask(id: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
@@ -208,7 +218,91 @@ export function blockTask(id: string, note?: string, actor?: TaskEventPayload["a
 }
 
 export function skipTask(id: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
-  return mutateTask(id, { status: "skipped" }, { eventType: "skipped", note, after: { status: "skipped" }, actor });
+  return mutateTask(
+    id,
+    {
+      status: "skipped",
+      review_requested_action: null,
+      review_note: null,
+      reviewed_at: new Date().toISOString(),
+      reviewed_by_user_id: actor?.actorUserId ?? null,
+    },
+    { eventType: "skipped", note, after: { status: "skipped" }, actor },
+  );
+}
+
+export function startTask(id: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
+  return mutateTask(
+    id,
+    { status: "in_progress", review_requested_action: null, review_note: null },
+    { eventType: "started", note, after: { status: "in_progress" }, actor },
+  );
+}
+
+export function requestTaskReview(
+  id: string,
+  action: "complete" | "skip",
+  note?: string,
+  actor?: TaskEventPayload["actor"],
+): Promise<Task> {
+  const patch: TaskUpdate = {
+    status: "review",
+    review_requested_action: action,
+    review_note: note ?? null,
+    review_requested_at: new Date().toISOString(),
+    reviewed_at: null,
+    reviewed_by_user_id: null,
+  };
+  if (action === "complete") {
+    patch.completed_by_person_id = actor?.actorAgentKey ? null : null;
+    patch.completed_by_agent_key = actor?.actorAgentKey ?? null;
+  }
+  return mutateTask(id, patch, {
+    eventType: action === "complete" ? "completion_requested" : "skip_requested",
+    note,
+    after: { status: "review", review_requested_action: action },
+    actor,
+  });
+}
+
+export function approveTaskReview(
+  task: Pick<Task, "id" | "reviewRequestedAction" | "assigneeId" | "completedByAgentKey">,
+  note?: string,
+  actor?: TaskEventPayload["actor"],
+): Promise<Task> {
+  const finalStatus = task.reviewRequestedAction === "skip" ? "skipped" : "done";
+  return mutateTask(
+    task.id,
+    {
+      status: finalStatus,
+      review_requested_action: null,
+      review_note: null,
+      reviewed_at: new Date().toISOString(),
+      reviewed_by_user_id: actor?.actorUserId ?? null,
+      completed_by_person_id: finalStatus === "done" && task.assigneeId ? task.assigneeId : null,
+      completed_by_agent_key: task.completedByAgentKey ?? null,
+    },
+    {
+      eventType: finalStatus === "done" ? "review_approved_completed" : "review_approved_skipped",
+      note,
+      after: { status: finalStatus },
+      actor,
+    },
+  );
+}
+
+export function sendBackTask(id: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
+  return mutateTask(
+    id,
+    {
+      status: "in_progress",
+      review_requested_action: null,
+      review_note: note ?? null,
+      reviewed_at: new Date().toISOString(),
+      reviewed_by_user_id: actor?.actorUserId ?? null,
+    },
+    { eventType: "review_sent_back", note, after: { status: "in_progress" }, actor },
+  );
 }
 
 export function rescheduleTask(id: string, dueAt: string, note?: string, actor?: TaskEventPayload["actor"]): Promise<Task> {
@@ -221,9 +315,13 @@ export function updateTaskFields(
     title?: string | null;
     description?: string | null;
     priority?: Task["priority"] | null;
+    status?: Task["status"] | null;
     dueAt?: string | null;
     effortMinutes?: number | null;
     assigneeId?: string | null;
+    projectId?: string | null;
+    streamId?: string | null;
+    goalId?: string | null;
   },
   note?: string,
   actor?: TaskEventPayload["actor"],
@@ -232,9 +330,13 @@ export function updateTaskFields(
   if (changes.title !== undefined && changes.title !== null) patch.title = changes.title;
   if (changes.description !== undefined) patch.description = changes.description;
   if (changes.priority !== undefined && changes.priority !== null) patch.priority = uiPriorityToDb(changes.priority);
+  if (changes.status !== undefined && changes.status !== null) patch.status = UI_STATUS_TO_DB[changes.status];
   if (changes.dueAt !== undefined) patch.due_at = changes.dueAt;
   if (changes.effortMinutes !== undefined) patch.effort_minutes = changes.effortMinutes;
   if (changes.assigneeId !== undefined) patch.assignee_id = changes.assigneeId;
+  if (changes.projectId !== undefined) patch.project_id = changes.projectId;
+  if (changes.streamId !== undefined) patch.stream_id = changes.streamId;
+  if (changes.goalId !== undefined) patch.goal_id = changes.goalId;
   return mutateTask(id, patch, { eventType: "updated", note, after: patch as Record<string, unknown>, source: "pwa_chat", actor });
 }
 

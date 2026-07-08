@@ -276,6 +276,20 @@ function sbRowToTask(row) {
     goal_id: row.goal_id ?? null,
     assignee_id: row.assignee_id ?? null,
     assignee: row.assignee?.name ?? null,
+    review_requested_action: row.review_requested_action ?? null,
+    reviewRequestedAction: row.review_requested_action ?? null,
+    review_note: row.review_note ?? null,
+    reviewNote: row.review_note ?? null,
+    review_requested_at: row.review_requested_at ?? null,
+    reviewRequestedAt: row.review_requested_at ?? null,
+    reviewed_at: row.reviewed_at ?? null,
+    reviewedAt: row.reviewed_at ?? null,
+    reviewed_by_user_id: row.reviewed_by_user_id ?? null,
+    reviewedByUserId: row.reviewed_by_user_id ?? null,
+    completed_by_person_id: row.completed_by_person_id ?? null,
+    completedByPersonId: row.completed_by_person_id ?? null,
+    completed_by_agent_key: row.completed_by_agent_key ?? null,
+    completedByAgentKey: row.completed_by_agent_key ?? null,
     project: row.project?.name ?? null,
     stream: row.stream?.name ?? null,
     goal: row.goal?.title ?? null,
@@ -417,6 +431,41 @@ function memoryRepo() {
       const agent = (store.people ?? []).find((p) => p.kind === "agent" && p.agent_key === agentKey);
       if (!agent) throw new Error(`Agent not found: ${agentKey}`);
       return { agent, task: updateTask(taskId, { assignee_id: agent.id, event_type: "assigned_to_agent", note }, source) };
+    },
+    async assignTaskToPerson(taskId, assigneeId, note, source) {
+      return { task: updateTask(taskId, { assignee_id: assigneeId ?? null, event_type: "assigned", note }, source) };
+    },
+    async requestTaskReview(taskId, action = "complete", note, source) {
+      return updateTask(taskId, {
+        status: "review",
+        review_requested_action: action === "skip" ? "skip" : "complete",
+        review_note: note || null,
+        review_requested_at: now(),
+        event_type: action === "skip" ? "skip_requested" : "completion_requested",
+        note,
+      }, source);
+    },
+    async approveTaskReview(taskId, note, source) {
+      const task = store.tasks.find((t) => t.id === taskId);
+      const finalStatus = task?.review_requested_action === "skip" ? "skipped" : "done";
+      return updateTask(taskId, {
+        status: finalStatus,
+        review_requested_action: null,
+        review_note: null,
+        reviewed_at: now(),
+        event_type: finalStatus === "done" ? "review_approved_completed" : "review_approved_skipped",
+        note,
+      }, source);
+    },
+    async sendBackTask(taskId, note, source) {
+      return updateTask(taskId, {
+        status: "progress",
+        review_requested_action: null,
+        review_note: note || null,
+        reviewed_at: now(),
+        event_type: "review_sent_back",
+        note,
+      }, source);
     },
     async agentUpdateTask(taskId, agentKey, input, source) {
       const agent = (store.people ?? []).find((p) => p.kind === "agent" && p.agent_key === agentKey);
@@ -854,8 +903,13 @@ function supabaseRepo() {
     // Destructure known fields; anything left in `unknown` is reported, never applied.
     const {
       event_type: eventType, note: changeNote, due_date: dueDate, area, stream,
-      status, priority, title, description, due_at: dueAtIn, stream_id, project_id, goal_id,
-      assignee_id, assigneeId, effort_minutes: effortMinutesIn, effortMinutes,
+      status, priority, title, description, due_at: dueAtIn, stream_id, streamId,
+      project_id, projectId, goal_id, goalId, assignee_id, assigneeId,
+      effort_minutes: effortMinutesIn, effortMinutes, review_requested_action,
+      reviewRequestedAction, review_note, reviewNote, review_requested_at,
+      reviewRequestedAt, reviewed_at, reviewedAt, reviewed_by_user_id,
+      reviewedByUserId, completed_by_person_id, completedByPersonId,
+      completed_by_agent_key, completedByAgentKey,
       ...unknown
     } = changes;
     const patch = { updated_at: new Date().toISOString() };
@@ -867,15 +921,32 @@ function supabaseRepo() {
     if (dueAtIn !== undefined) patch.due_at = dueAtIn === null ? null : normalizeDueAt(dueAtIn);
     else if (dueDate) patch.due_at = normalizeDueAt(dueDate);
     if (project_id !== undefined) patch.project_id = project_id;
+    if (projectId !== undefined) patch.project_id = projectId;
     if (goal_id !== undefined) patch.goal_id = goal_id;
+    if (goalId !== undefined) patch.goal_id = goalId;
     if (stream_id !== undefined) patch.stream_id = stream_id;
+    if (streamId !== undefined) patch.stream_id = streamId;
     if (assignee_id !== undefined) patch.assignee_id = assignee_id;
     if (assigneeId !== undefined) patch.assignee_id = assigneeId;
     if (effortMinutesIn !== undefined) patch.effort_minutes = effortMinutesIn;
     if (effortMinutes !== undefined) patch.effort_minutes = effortMinutes;
+    if (review_requested_action !== undefined) patch.review_requested_action = review_requested_action;
+    if (reviewRequestedAction !== undefined) patch.review_requested_action = reviewRequestedAction;
+    if (review_note !== undefined) patch.review_note = review_note;
+    if (reviewNote !== undefined) patch.review_note = reviewNote;
+    if (review_requested_at !== undefined) patch.review_requested_at = review_requested_at;
+    if (reviewRequestedAt !== undefined) patch.review_requested_at = reviewRequestedAt;
+    if (reviewed_at !== undefined) patch.reviewed_at = reviewed_at;
+    if (reviewedAt !== undefined) patch.reviewed_at = reviewedAt;
+    if (reviewed_by_user_id !== undefined) patch.reviewed_by_user_id = reviewed_by_user_id;
+    if (reviewedByUserId !== undefined) patch.reviewed_by_user_id = reviewedByUserId;
+    if (completed_by_person_id !== undefined) patch.completed_by_person_id = completed_by_person_id;
+    if (completedByPersonId !== undefined) patch.completed_by_person_id = completedByPersonId;
+    if (completed_by_agent_key !== undefined) patch.completed_by_agent_key = completed_by_agent_key;
+    if (completedByAgentKey !== undefined) patch.completed_by_agent_key = completedByAgentKey;
     // area/stream → stream_id (code-only area wiring); explicit stream_id above wins.
     const streamPatch = await streamPatchForArea({ area, stream }, warnings);
-    if ("stream_id" in streamPatch && stream_id === undefined) patch.stream_id = streamPatch.stream_id;
+    if ("stream_id" in streamPatch && stream_id === undefined && streamId === undefined) patch.stream_id = streamPatch.stream_id;
     for (const k of Object.keys(unknown)) warnings.push(`unsupported field "${k}" ignored`);
     const { data, error } = await supabase
       .from("tasks")
@@ -1268,6 +1339,84 @@ function supabaseRepo() {
     );
     if (!task) throw new Error(`Task not found: ${taskId}`);
     return { agent, task };
+  }
+
+  async function assignTaskToPerson(taskId, assigneeId, note, source, actor = null) {
+    const task = await updateTask(
+      taskId,
+      { assignee_id: assigneeId ?? null, event_type: "assigned" },
+      note || (assigneeId ? "Assigned task." : "Task unassigned."),
+      source,
+      actor,
+    );
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    return { task };
+  }
+
+  async function requestTaskReview(taskId, action = "complete", note, source, actor = null) {
+    const normalizedAction = action === "skip" ? "skip" : "complete";
+    const task = await updateTask(
+      taskId,
+      {
+        status: "review",
+        review_requested_action: normalizedAction,
+        review_note: note || null,
+        review_requested_at: new Date().toISOString(),
+        reviewed_at: null,
+        reviewed_by_user_id: null,
+        completed_by_agent_key: actorAgentKey(actor),
+        event_type: normalizedAction === "skip" ? "skip_requested" : "completion_requested",
+      },
+      note || `${normalizedAction} requested for owner review.`,
+      source,
+      actor,
+    );
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    return task;
+  }
+
+  async function approveTaskReview(taskId, note, source, actor = null) {
+    const current = await getTask(taskId);
+    const task = current?.task;
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    const finalStatus = task.review_requested_action === "skip" || task.reviewRequestedAction === "skip" ? "skipped" : "done";
+    const updated = await updateTask(
+      taskId,
+      {
+        status: finalStatus,
+        review_requested_action: null,
+        review_note: null,
+        reviewed_at: new Date().toISOString(),
+        reviewed_by_user_id: actor?.user_id || actor?.userId || null,
+        completed_by_person_id: finalStatus === "done" ? task.assignee_id ?? null : null,
+        completed_by_agent_key: task.completed_by_agent_key ?? null,
+        event_type: finalStatus === "done" ? "review_approved_completed" : "review_approved_skipped",
+      },
+      note || "Owner approved review request.",
+      source,
+      actor,
+    );
+    if (!updated) throw new Error(`Task not found: ${taskId}`);
+    return updated;
+  }
+
+  async function sendBackTask(taskId, note, source, actor = null) {
+    const task = await updateTask(
+      taskId,
+      {
+        status: "progress",
+        review_requested_action: null,
+        review_note: note || null,
+        reviewed_at: new Date().toISOString(),
+        reviewed_by_user_id: actor?.user_id || actor?.userId || null,
+        event_type: "review_sent_back",
+      },
+      note || "Sent back for more work.",
+      source,
+      actor,
+    );
+    if (!task) throw new Error(`Task not found: ${taskId}`);
+    return task;
   }
 
   async function agentUpdateTask(taskId, agentKey, input = {}, source, actor = null) {
@@ -1913,6 +2062,10 @@ function supabaseRepo() {
     getAgent,
     getAgentTasks,
     assignTaskToAgent,
+    assignTaskToPerson,
+    requestTaskReview,
+    approveTaskReview,
+    sendBackTask,
     agentUpdateTask,
     agentCheckin,
     deleteTask,
@@ -2074,7 +2227,7 @@ function createTask(input, source = "external_api") {
   return task;
 }
 
-const TASK_PATCH_FIELDS = ["title", "description", "status", "priority", "due_date", "due_at", "area", "stream", "project", "flexibility", "effort_minutes", "effortMinutes", "project_id", "goal_id", "stream_id", "assignee_id", "assigneeId"];
+const TASK_PATCH_FIELDS = ["title", "description", "status", "priority", "due_date", "due_at", "area", "stream", "project", "flexibility", "effort_minutes", "effortMinutes", "project_id", "projectId", "goal_id", "goalId", "stream_id", "streamId", "assignee_id", "assigneeId", "review_requested_action", "reviewRequestedAction", "review_note", "reviewNote", "review_requested_at", "reviewRequestedAt", "reviewed_at", "reviewedAt", "reviewed_by_user_id", "reviewedByUserId", "completed_by_person_id", "completedByPersonId", "completed_by_agent_key", "completedByAgentKey"];
 
 function updateTask(id, input, source = "external_api") {
   const index = store.tasks.findIndex((task) => task.id === id);
@@ -2290,7 +2443,7 @@ const toolDefinitions = [
   ["brain_approve_stream_knowledge_update", "Approve a pending stream knowledge update and append it to canonical markdown.", objectSchema({ update_id: string("Knowledge update proposal id") }, ["update_id"])],
   ["brain_reject_stream_knowledge_update", "Reject a pending stream knowledge update without changing canonical markdown.", objectSchema({ update_id: string("Knowledge update proposal id") }, ["update_id"])],
   ["brain_capture", "Capture a rough natural-language task. Parses Area:/Stream:/today|tomorrow|YYYY-MM-DD/HH:MM am-pm/priority and returns the created task plus a `parsed` summary.", objectSchema({ raw_message: string("Natural-language capture") }, ["raw_message"])],
-  ["brain_record_event", "Update a task and append an audited event. `changes` may include: title, description, status, priority, due_at (ISO, preferred), due_date (YYYY-MM-DD), effort_minutes/effortMinutes, area ('work'|'personal'), stream (name, resolved to a stream), project_id, goal_id. The result lists any fields that couldn't be applied under `warnings`.", objectSchema({ task_id: string("Task id"), changes: { type: "object" }, note: string("Reason or progress note") }, ["task_id", "changes"])],
+  ["brain_record_event", "Update a task and append an audited event. `changes` may include: title, description, status, priority, due_at (ISO, preferred), due_date, effort_minutes/effortMinutes, area, stream, stream_id/streamId, project_id/projectId, goal_id/goalId, assignee_id/assigneeId, and review fields. The result lists unsupported fields under `warnings`.", objectSchema({ task_id: string("Task id"), changes: { type: "object" }, note: string("Reason or progress note") }, ["task_id", "changes"])],
   ["brain_delete_task", "Permanently delete a task (hard delete; its events cascade). Use to remove junk/duplicate captures.", objectSchema({ task_id: string("Task id") }, ["task_id"])],
   ["brain_propose_reschedule", "Create an approval-required scheduling proposal.", objectSchema({ reason: string("Why the plan should change"), changes: { type: "array", items: { type: "string" } } }, ["reason", "changes"])],
   ["brain_approve_proposal", "Approve or reject a pending proposal.", objectSchema({ proposal_id: string("Proposal id"), decision: { type: "string", enum: ["approved", "rejected"] } }, ["proposal_id", "decision"])],
@@ -2301,6 +2454,10 @@ const toolDefinitions = [
   ["brain_get_agent", "Get one agent and its active task queue.", objectSchema({ agent_key: string("Stable agent key, e.g. openclaw-main") }, ["agent_key"])],
   ["brain_get_agent_tasks", "Get tasks assigned to an agent. status may be active, all, todo, progress, blocked, done, or skipped.", objectSchema({ agent_key: string("Stable agent key"), status: string("Optional status filter; defaults to active") }, ["agent_key"])],
   ["brain_assign_task", "Assign a task to an agent and append an audited event.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), note: string("Optional assignment note") }, ["task_id", "agent_key"])],
+  ["brain_assign_person_task", "Assign or unassign a task to a human/person id. Pass assignee_id=null to unassign.", objectSchema({ task_id: string("Task id"), assignee_id: string("People id, or null to unassign"), note: string("Optional assignment note") }, ["task_id"])],
+  ["brain_request_task_review", "Request owner review for a task. Use action=complete or action=skip; this does not mark the task final.", objectSchema({ task_id: string("Task id"), action: { type: "string", enum: ["complete", "skip"] }, note: string("Review note") }, ["task_id", "action"])],
+  ["brain_approve_task_review", "Owner/admin only: approve a task review request and finalize it as done or skipped.", objectSchema({ task_id: string("Task id"), note: string("Approval note") }, ["task_id"])],
+  ["brain_send_back_task_review", "Owner/admin only: send an in-review task back to in progress.", objectSchema({ task_id: string("Task id"), note: string("Reason for sending back") }, ["task_id"])],
   ["brain_agent_start_task", "Mark an assigned task as in progress for an agent and append an audited event.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), note: string("Optional start note") }, ["task_id", "agent_key"])],
   ["brain_agent_update_task", "Append agent progress and optionally patch task fields. changes may include title, description, priority, due_at, effortMinutes, etc.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), note: string("Progress note"), changes: { type: "object" }, status: string("Optional task status") }, ["task_id", "agent_key", "note"])],
   ["brain_agent_complete_task", "Mark an agent task complete with a summary/artifacts note.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), summary: string("Completion summary"), artifacts: { type: "array", items: { type: "string" } } }, ["task_id", "agent_key", "summary"])],
@@ -2367,6 +2524,10 @@ const TOOL_ACCESS = new Map(Object.entries({
   brain_approve_proposal: ADMIN_TOOL_ROLES,
   brain_update_plan: TEAM_MUTATION_ROLES,
   brain_assign_task: TEAM_MUTATION_ROLES,
+  brain_assign_person_task: TEAM_MUTATION_ROLES,
+  brain_request_task_review: COLLAB_MUTATION_ROLES,
+  brain_approve_task_review: ADMIN_TOOL_ROLES,
+  brain_send_back_task_review: ADMIN_TOOL_ROLES,
   brain_agent_start_task: AGENT_MUTATION_ROLES,
   brain_agent_update_task: AGENT_MUTATION_ROLES,
   brain_agent_complete_task: AGENT_MUTATION_ROLES,
@@ -2460,6 +2621,10 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
   if (name === "brain_get_agent") return repo.getAgent(args.agent_key);
   if (name === "brain_get_agent_tasks") return repo.getAgentTasks(args.agent_key, args.status || "active");
   if (name === "brain_assign_task") return repo.assignTaskToAgent(args.task_id, args.agent_key, args.note, "mcp", actor);
+  if (name === "brain_assign_person_task") return repo.assignTaskToPerson(args.task_id, args.assignee_id ?? null, args.note, "mcp", actor);
+  if (name === "brain_request_task_review") return repo.requestTaskReview(args.task_id, args.action, args.note, "mcp", actor);
+  if (name === "brain_approve_task_review") return repo.approveTaskReview(args.task_id, args.note, "mcp", actor);
+  if (name === "brain_send_back_task_review") return repo.sendBackTask(args.task_id, args.note, "mcp", actor);
   if (name === "brain_agent_start_task") {
     return repo.agentUpdateTask(args.task_id, args.agent_key, {
       status: "progress",
@@ -2482,8 +2647,14 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
       ? `\n\nArtifacts:\n${args.artifacts.map((item) => `- ${item}`).join("\n")}`
       : "";
     return repo.agentUpdateTask(args.task_id, args.agent_key, {
-      status: "done",
-      eventType: "agent_completed",
+      status: "review",
+      changes: {
+        review_requested_action: "complete",
+        review_note: `${args.summary}${artifacts}`,
+        review_requested_at: new Date().toISOString(),
+        completed_by_agent_key: args.agent_key,
+      },
+      eventType: "completion_requested",
       summary: `${args.summary}${artifacts}`,
       agentStatus: "idle",
     }, "mcp", actor);

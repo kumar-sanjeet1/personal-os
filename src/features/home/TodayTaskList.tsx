@@ -9,7 +9,7 @@ import type { TaskStatus } from "@/types/domain";
 import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
 import { visibleTasksForActor } from "@/lib/team";
 
-const ACTIVE: TaskStatus[] = ["todo", "progress", "blocked"];
+const ACTIVE: TaskStatus[] = ["todo", "progress", "review", "blocked"];
 
 export function TodayTaskList() {
   const actor = useWorkspaceOwnerId();

@@ -40,7 +40,7 @@ import {
 } from "@/lib/commandCenter";
 import { cn } from "@/lib/utils";
 
-const OPEN_STATUSES = ["todo", "progress", "blocked"] as const;
+const OPEN_STATUSES = ["todo", "progress", "review", "blocked"] as const;
 const FILTERS: { id: TaskFilter; label: string }[] = [
   { id: "active", label: "Active" },
   { id: "due", label: "Due" },
