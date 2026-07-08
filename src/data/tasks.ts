@@ -26,7 +26,7 @@ const TASK_SELECT = `
   stream:streams ( id, name, area:areas ( kind ) ),
   project:projects ( id, name ),
   goal:goals ( id, title ),
-  assignee:people ( id, name )
+  assignee:people!tasks_assignee_id_fkey ( id, name )
 ` as const;
 
 export type TaskFilters = {
