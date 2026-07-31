@@ -16,6 +16,12 @@ const BRAIN_ACCESS_TOKENS = parseAccessTokens(process.env.BRAIN_ACCESS_TOKENS ||
 const BRAIN_ALLOWED_ORIGIN = process.env.BRAIN_ALLOWED_ORIGIN || "http://localhost:4173";
 const BRAIN_ALLOWED_ORIGINS = new Set(BRAIN_ALLOWED_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean));
 const MAX_BODY_BYTES = Number(process.env.BRAIN_MAX_BODY_BYTES || 1_048_576);
+const MAX_VOICE_BODY_BYTES = Number(process.env.BRAIN_MAX_VOICE_BODY_BYTES || 8_388_608);
+const SARVAM_API_KEY = process.env.SARVAM_API_KEY || "";
+const SARVAM_API_URL = (process.env.SARVAM_API_URL || "https://api.sarvam.ai").replace(/\/$/, "");
+const SARVAM_STT_LANGUAGE_CODE = process.env.SARVAM_STT_LANGUAGE_CODE || "unknown";
+const SARVAM_TTS_LANGUAGE_CODE = process.env.SARVAM_TTS_LANGUAGE_CODE || "en-IN";
+const SARVAM_TTS_SPEAKER = process.env.SARVAM_TTS_SPEAKER || "shubh";
 const now = () => new Date().toISOString();
 const OPENCLAW_CLI = process.env.OPENCLAW_CLI || "openclaw";
 const OPENCLAW_AGENT_TIMEOUT_MS = Number(process.env.OPENCLAW_AGENT_TIMEOUT_MS || 600_000);
@@ -2110,6 +2116,16 @@ function sendEmpty(res, status) {
   res.end();
 }
 
+function sendBinary(res, status, body, contentType) {
+  res.writeHead(status, {
+    "content-type": contentType,
+    "content-length": body.length,
+    "cache-control": "no-store",
+    ...corsHeaders(res),
+  });
+  res.end(body);
+}
+
 function corsHeaders(res) {
   return {
     "access-control-allow-origin": responseOrigin(res),
@@ -2131,6 +2147,102 @@ async function json(req) {
     if (Buffer.byteLength(body) > MAX_BODY_BYTES) throw new Error("Request body is too large.");
   }
   return body ? JSON.parse(body) : {};
+}
+
+async function buffer(req, maxBytes = MAX_VOICE_BODY_BYTES) {
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of req) {
+    bytes += chunk.length;
+    if (bytes > maxBytes) throw new Error("Voice recording is too large.");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+function voiceConfigured() {
+  return SARVAM_API_KEY.length > 0;
+}
+
+function audioFileName(contentType) {
+  if (contentType.includes("mp4")) return "recording.m4a";
+  if (contentType.includes("ogg")) return "recording.ogg";
+  if (contentType.includes("wav")) return "recording.wav";
+  if (contentType.includes("mpeg") || contentType.includes("mp3")) return "recording.mp3";
+  return "recording.webm";
+}
+
+async function sarvamRequest(path, init) {
+  if (!voiceConfigured()) throw new Error("Voice is not configured on the Brain server.");
+
+  let response;
+  try {
+    response = await fetch(`${SARVAM_API_URL}${path}`, {
+      ...init,
+      headers: {
+        "api-subscription-key": SARVAM_API_KEY,
+        ...(init.headers || {}),
+      },
+      signal: AbortSignal.timeout(25_000),
+    });
+  } catch (error) {
+    if (error?.name === "TimeoutError") throw new Error("Sarvam voice request timed out.");
+    throw new Error("Cannot reach Sarvam voice services.");
+  }
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    let message = detail;
+    try {
+      const parsed = JSON.parse(detail);
+      message = parsed.error?.message || parsed.error || parsed.detail || parsed.message || detail;
+    } catch {
+      // Keep Sarvam's plain-text response when it is not JSON.
+    }
+    throw new Error(message || `Sarvam voice request failed (${response.status}).`);
+  }
+  return response;
+}
+
+async function handleVoiceTranscription(req) {
+  const contentType = String(req.headers["content-type"] || "audio/webm").split(";")[0].trim();
+  if (!contentType.startsWith("audio/")) throw new Error("Voice recording must use an audio content type.");
+  const audio = await buffer(req);
+  if (!audio.length) throw new Error("Voice recording is empty.");
+
+  const form = new FormData();
+  form.append("file", new Blob([audio], { type: contentType }), audioFileName(contentType));
+  form.append("model", "saaras:v3");
+  form.append("mode", "transcribe");
+  form.append("language_code", SARVAM_STT_LANGUAGE_CODE);
+
+  const response = await sarvamRequest("/speech-to-text", { method: "POST", body: form });
+  const payload = await response.json();
+  return {
+    transcript: String(payload.transcript || "").trim(),
+    language_code: payload.language_code || null,
+  };
+}
+
+async function handleVoiceSpeech(body) {
+  const text = String(body.text || "").trim();
+  if (!text) throw new Error("Text is required for speech.");
+  if (text.length > 2_500) throw new Error("Reply is too long to read aloud (maximum 2,500 characters).");
+
+  const response = await sarvamRequest("/text-to-speech", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      text,
+      target_language_code: SARVAM_TTS_LANGUAGE_CODE,
+      speaker: SARVAM_TTS_SPEAKER,
+      model: "bulbul:v3",
+    }),
+  });
+  const payload = await response.json();
+  const encoded = payload.audios?.[0];
+  if (!encoded) throw new Error("Sarvam returned no speech audio.");
+  return Buffer.from(encoded, "base64");
 }
 
 function authorized(req) {
@@ -4087,6 +4199,7 @@ const server = createServer(async (req, res) => {
         storage: supabase ? "supabase" : "memory-prototype",
         production_ready: Boolean(supabase),
         auth_clients: BRAIN_ACCESS_TOKENS.length,
+        voice: voiceConfigured(),
       });
     if (!originAllowed(req)) return send(res, 403, { error: "Origin not allowed" });
     const auth = authContext(req);
@@ -4100,6 +4213,12 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/brain/chat") {
       const body = await json(req);
       return send(res, 200, await repo.capture(body.message || "", body.source_channel || "pwa_chat", auth.actor));
+    }
+    if (req.method === "POST" && url.pathname === "/api/brain/voice/transcribe") {
+      return send(res, 200, await handleVoiceTranscription(req));
+    }
+    if (req.method === "POST" && url.pathname === "/api/brain/voice/speech") {
+      return sendBinary(res, 200, await handleVoiceSpeech(await json(req)), "audio/wav");
     }
     // --- Brain AI (Phase 6C): Claude-backed structured drafts ---------------
     if (req.method === "POST" && url.pathname === "/api/brain/ai-sdk-chat") return aiSdkRoute(req, res);

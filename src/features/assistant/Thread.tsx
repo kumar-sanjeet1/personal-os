@@ -1,13 +1,18 @@
+import { useEffect, useRef, useState } from "react";
 import {
   ActionBarPrimitive,
   ComposerPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
+  useComposerRuntime,
+  useMessageRuntime,
 } from "@assistant-ui/react";
-import { ArrowDown, Copy, RefreshCw, Send, Square } from "lucide-react";
+import { ArrowDown, Copy, LoaderCircle, Mic, RefreshCw, Send, Square, Volume2 } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { MarkdownText } from "@/features/assistant/markdown-text";
+import { synthesizeVoice, transcribeVoice } from "@/lib/brain";
 
 const SUGGESTIONS = [
   "What's due today?",
@@ -111,6 +116,7 @@ function AssistantActionBar() {
           <RefreshCw className="h-3.5 w-3.5" />
         </Button>
       </ActionBarPrimitive.Reload>
+      <ReadAloudButton />
     </ActionBarPrimitive.Root>
   );
 }
@@ -124,6 +130,7 @@ function Composer() {
         placeholder="Describe a task or workout…"
         className="max-h-32 flex-1 resize-none rounded-2xl border bg-background px-3.5 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
       />
+      <VoiceInputButton />
       <ThreadPrimitive.If running={false}>
         <ComposerPrimitive.Send asChild>
           <Button type="submit" size="icon" className="shrink-0 rounded-full" aria-label="Send">
@@ -139,5 +146,181 @@ function Composer() {
         </ComposerPrimitive.Cancel>
       </ThreadPrimitive.If>
     </ComposerPrimitive.Root>
+  );
+}
+
+type RecordingState = "idle" | "recording" | "transcribing";
+
+function VoiceInputButton() {
+  const composer = useComposerRuntime();
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const timeoutRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const [state, setState] = useState<RecordingState>("idle");
+
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false;
+      if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
+      const recorder = recorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        recorder.onstop = null;
+        recorder.stop();
+      }
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
+
+  function stopRecording() {
+    if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
+    timeoutRef.current = null;
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+  }
+
+  async function startRecording() {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast.error("Voice recording isn't supported in this browser.");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const mimeType = [
+        "audio/webm;codecs=opus",
+        "audio/mp4",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+      ].find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const chunks: Blob[] = [];
+      recorderRef.current = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) chunks.push(event.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+        recorderRef.current = null;
+        if (!mountedRef.current) return;
+        setState("transcribing");
+        try {
+          const audio = new Blob(chunks, { type: recorder.mimeType || mimeType || "audio/webm" });
+          const transcript = await transcribeVoice(audio);
+          const currentText = composer.getState().text.trim();
+          composer.setText(currentText ? `${currentText} ${transcript}` : transcript);
+          toast.success("Voice added to your message.");
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : "Couldn't transcribe the recording.");
+        } finally {
+          if (mountedRef.current) setState("idle");
+        }
+      };
+      recorder.start();
+      setState("recording");
+      timeoutRef.current = window.setTimeout(stopRecording, 29_000);
+    } catch (error) {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      setState("idle");
+      const denied = error instanceof DOMException && error.name === "NotAllowedError";
+      toast.error(denied ? "Microphone permission was denied." : "Couldn't start the microphone.");
+    }
+  }
+
+  const recording = state === "recording";
+  const transcribing = state === "transcribing";
+  return (
+    <Button
+      type="button"
+      size="icon"
+      variant={recording ? "destructive" : "outline"}
+      className="shrink-0 rounded-full"
+      aria-label={recording ? "Stop recording" : transcribing ? "Transcribing voice" : "Record voice"}
+      aria-pressed={recording}
+      title={recording ? "Stop recording" : "Speak your message"}
+      disabled={transcribing}
+      onClick={recording ? stopRecording : startRecording}
+    >
+      {transcribing ? (
+        <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden />
+      ) : recording ? (
+        <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
+      ) : (
+        <Mic className="h-4 w-4" aria-hidden />
+      )}
+    </Button>
+  );
+}
+
+type SpeechState = "idle" | "loading" | "ready" | "playing";
+
+function ReadAloudButton() {
+  const message = useMessageRuntime();
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const urlRef = useRef<string | null>(null);
+  const [state, setState] = useState<SpeechState>("idle");
+
+  useEffect(() => {
+    return () => {
+      audioRef.current?.pause();
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    };
+  }, []);
+
+  async function play() {
+    if (state === "playing") {
+      audioRef.current?.pause();
+      if (audioRef.current) audioRef.current.currentTime = 0;
+      setState("ready");
+      return;
+    }
+    if (state === "loading") return;
+
+    try {
+      let audio = audioRef.current;
+      if (!audio) {
+        setState("loading");
+        const text = message.unstable_getCopyText().trim();
+        const speech = await synthesizeVoice(text);
+        const url = URL.createObjectURL(speech);
+        urlRef.current = url;
+        audio = new Audio(url);
+        audioRef.current = audio;
+        audio.onended = () => setState("ready");
+        audio.onerror = () => {
+          setState("ready");
+          toast.error("Couldn't play this reply.");
+        };
+      }
+      await audio.play();
+      setState("playing");
+    } catch (error) {
+      setState(audioRef.current ? "ready" : "idle");
+      toast.error(error instanceof Error ? error.message : "Couldn't read this reply aloud.");
+    }
+  }
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="h-7 w-7"
+      aria-label={state === "playing" ? "Stop reading reply" : "Read reply aloud"}
+      title={state === "playing" ? "Stop reading" : "Read aloud"}
+      disabled={state === "loading"}
+      onClick={play}
+    >
+      {state === "loading" ? (
+        <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
+      ) : state === "playing" ? (
+        <Square className="h-3 w-3 fill-current" aria-hidden />
+      ) : (
+        <Volume2 className="h-3.5 w-3.5" aria-hidden />
+      )}
+    </Button>
   );
 }

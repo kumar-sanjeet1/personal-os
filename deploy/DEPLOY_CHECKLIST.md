@@ -24,6 +24,7 @@ non-durable in-memory store — so verifying them is the core of this checklist.
 | `ORBIT_REQUIRE_PRODUCTION` | ⚪ existing | set to `1` | Makes `openclaw:verify` **fail** unless storage is Supabase. The deploy gate. |
 | `BRAIN_TOKEN` | ⚪ existing | yes (non-localhost) | Shared bearer secret; must equal the PWA's `VITE_BRAIN_TOKEN`. |
 | `ANTHROPIC_API_KEY` *or* `OPENCLAW_GATEWAY_URL`+`OPENCLAW_GATEWAY_TOKEN` | ⚪ existing | one required | Without a model provider, chat streams an "AI unavailable" error. |
+| `SARVAM_API_KEY` | ✅ voice | for voice chat | Server-only key for Saaras v3 transcription and Bulbul v3 read-aloud. |
 
 ---
 
@@ -40,10 +41,12 @@ grep -qE "^ANTHROPIC_API_KEY=.+" .env.openclaw \
   || { grep -qE "^OPENCLAW_GATEWAY_URL=.+" .env.openclaw && grep -qE "^OPENCLAW_GATEWAY_TOKEN=.+" .env.openclaw; } \
   && echo "✓ model provider configured" || echo "✗ no model provider"
 grep -qE "^ORBIT_REQUIRE_PRODUCTION=1" .env.openclaw && echo "✓ prod gate on" || echo "⚠ prod gate off"
+grep -qE "^SARVAM_API_KEY=.+" .env.openclaw && echo "✓ Sarvam voice configured" || echo "⚠ voice disabled"
 ```
 
 **PASS:** every `REQUIRED` var prints `✓`, a model provider is configured, and the prod
 gate is on. `BRAIN_TOKEN` is not the placeholder `replace-with-a-long-random-token`.
+For a voice-enabled release, the Sarvam check must also print `✓`.
 
 > Sanity: `SUPABASE_URL` should equal the PWA's `VITE_SUPABASE_URL`, and `BRAIN_TOKEN`
 > should equal the PWA's `VITE_BRAIN_TOKEN`, or chat/auth will fail.

@@ -27,6 +27,13 @@ function authHeaders(): Record<string, string> {
   return headers;
 }
 
+function voiceHeaders(contentType?: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (contentType) headers["content-type"] = contentType;
+  if (TOKEN) headers["authorization"] = `Bearer ${TOKEN}`;
+  return headers;
+}
+
 export const brainApiUrl = BASE;
 export const brainAuthHeaders = authHeaders;
 
@@ -94,4 +101,44 @@ export function fetchReschedule(
   context: BrainContext,
 ): Promise<RescheduleDraft> {
   return post<RescheduleDraft>("/api/brain/reschedule", { task, reason, context });
+}
+
+async function voiceResponse(path: string, init: RequestInit): Promise<Response> {
+  if (!brainConfigured) {
+    throw new BrainUnavailableError("Brain server not configured (set VITE_BRAIN_API_URL).");
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${BASE}${path}`, init);
+  } catch {
+    throw new BrainUnavailableError("Can't reach the Brain voice service.");
+  }
+  if (response.status === 401) throw new Error("Brain server rejected the token (check VITE_BRAIN_TOKEN).");
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(detail.error || `Voice request failed (${response.status}).`);
+  }
+  return response;
+}
+
+export async function transcribeVoice(audio: Blob): Promise<string> {
+  const response = await voiceResponse("/api/brain/voice/transcribe", {
+    method: "POST",
+    headers: voiceHeaders(audio.type || "audio/webm"),
+    body: audio,
+  });
+  const result = (await response.json()) as { transcript?: string };
+  const transcript = result.transcript?.trim();
+  if (!transcript) throw new Error("I couldn't hear any speech in that recording.");
+  return transcript;
+}
+
+export async function synthesizeVoice(text: string): Promise<Blob> {
+  const response = await voiceResponse("/api/brain/voice/speech", {
+    method: "POST",
+    headers: voiceHeaders("application/json"),
+    body: JSON.stringify({ text }),
+  });
+  return response.blob();
 }

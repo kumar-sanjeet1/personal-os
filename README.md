@@ -92,6 +92,23 @@ callers:
 POST /api/brain/ai-chat
 ```
 
+### Sarvam voice chat
+
+Set `SARVAM_API_KEY` in the Brain server's `.env.openclaw` to enable the chat
+microphone and reply read-aloud controls. The browser sends recordings to the
+Brain server; the Sarvam key is never bundled into the PWA.
+
+```env
+SARVAM_API_KEY=your-server-only-key
+SARVAM_STT_LANGUAGE_CODE=unknown
+SARVAM_TTS_LANGUAGE_CODE=en-IN
+SARVAM_TTS_SPEAKER=shubh
+```
+
+Voice input uses Saaras v3 and stops automatically at 29 seconds. Read-aloud
+uses Bulbul v3. Microphone access requires HTTPS in deployed browsers (localhost
+is the development exception).
+
 ## External task mutations
 
 Tasks do not have to be updated manually through the PWA. Any trusted local
