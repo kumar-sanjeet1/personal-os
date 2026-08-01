@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/
 import {
   fetchTasks,
   fetchTaskById,
+  fetchTaskByReference,
   fetchTaskEvents,
   completeTask,
   blockTask,
@@ -43,6 +44,15 @@ export function useTask(id: string | null | undefined) {
     queryKey: [...taskKeys.detail(id ?? ""), actor.ownerId, actor.currentUserId] as const,
     queryFn: () => fetchTaskById(id as string),
     enabled: !!id && !actor.isLoading && !!actor.ownerId,
+  });
+}
+
+export function useTaskByReference(reference: string | null | undefined) {
+  const actor = useWorkspaceOwnerId();
+  return useQuery({
+    queryKey: [...taskKeys.detail(reference ?? ""), "reference", actor.ownerId, actor.currentUserId] as const,
+    queryFn: () => fetchTaskByReference(reference as string, actor.ownerId),
+    enabled: !!reference && !actor.isLoading && !!actor.ownerId,
   });
 }
 

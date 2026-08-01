@@ -6,6 +6,8 @@ import {
   canAgentUseCapability,
   computeGoalRollup,
   mergeConversationTurns,
+  normalizeReadableId,
+  normalizeSpokenReadableIds,
   normalizeVoiceTranscript,
   rankContextTasks,
   requestCredentialKind,
@@ -33,6 +35,19 @@ test("voice normalizes brands and agent names", () => {
   assert.equal(normalizeVoiceTranscript("ask cloud engineer to fix trips os", terms).normalizedTranscript, "ask Claude Engineer to fix TripzOS");
 });
 
+test("readable task and goal references normalize without accepting mixed prefixes", () => {
+  assert.deepEqual(normalizeReadableId("ts 356", "task"), { kind: "task", publicId: "TS-356", number: 356 });
+  assert.deepEqual(normalizeReadableId("gl10", "goal"), { kind: "goal", publicId: "GL-10", number: 10 });
+  assert.equal(normalizeReadableId("GL-10", "task"), null);
+  assert.equal(normalizeReadableId("TS-0", "task"), null);
+});
+
+test("voice normalizes spoken readable IDs without touching ordinary letters", () => {
+  assert.equal(normalizeSpokenReadableIds("update T S one fifty please").normalizedTranscript, "update TS-150 please");
+  assert.equal(normalizeSpokenReadableIds("check G L ten").normalizedTranscript, "check GL-10");
+  assert.equal(normalizeSpokenReadableIds("the goal is ten").normalizedTranscript, "the goal is ten");
+});
+
 test("goal rollup counts contributing completed tasks and excludes skipped/support work", () => {
   const rollup = computeGoalRollup([
     { status: "done", contributesToGoal: true },
@@ -49,13 +64,27 @@ test("targetless goal becomes ready only when every included task is done", () =
   assert.equal(computeGoalRollup([{ status: "done" }, { status: "review" }]).health, "in_progress");
 });
 
-test("Claude Engineer receives only the intended task capabilities", () => {
-  const actor = { name: "claude-engineer", role: "agent" };
+test("agent permissions require explicit token capabilities", () => {
+  const actor = { name: "claude-engineer", role: "agent", capabilities: ["task:create", "task:manage_all", "task:finalize_all"] };
   assert.equal(canAgentUseCapability(actor, "task:create"), true);
-  assert.equal(canAgentUseCapability({ agent_key: "engineering-agent", role: "agent" }, "task:manage_assigned"), true);
-  assert.equal(canAgentUseCapability(actor, "task:finalize_assigned"), true);
+  assert.equal(canAgentUseCapability(actor, "task:manage_all"), true);
+  assert.equal(canAgentUseCapability(actor, "task:finalize_all"), true);
   assert.equal(canAgentUseCapability(actor, "workspace:approve"), false);
-  assert.equal(canAgentUseCapability({ name: "content-agent", role: "agent" }, "task:create"), false);
+  assert.equal(canAgentUseCapability({ name: "claude-engineer", role: "agent" }, "task:create"), false);
+});
+
+test("explicit first-party agent capabilities allow non-destructive workspace updates", () => {
+  const actor = {
+    name: "content-agent",
+    role: "agent",
+    capabilities: ["task:manage_all", "task:finalize_all", "goal:manage", "goal:plan"],
+  };
+  assert.equal(canAgentUseCapability(actor, "task:manage_all"), true);
+  assert.equal(canAgentUseCapability(actor, "task:finalize_all"), true);
+  assert.equal(canAgentUseCapability(actor, "goal:manage"), true);
+  assert.equal(canAgentUseCapability(actor, "goal:plan"), true);
+  assert.equal(canAgentUseCapability(actor, "goal:lifecycle"), false);
+  assert.equal(canAgentUseCapability(actor, "task:delete"), false);
 });
 
 test("context ranking isolates and prioritizes the focused entity", () => {

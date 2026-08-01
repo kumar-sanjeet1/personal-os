@@ -24,15 +24,18 @@ export function GoalCard({ goal }: { goal: Goal }) {
 
   return (
     <div className="relative">
-    <Link to={`/goals/${goal.id}`} className="block rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1">
+    <Link to={`/goals/${goal.publicId}`} className="block rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1">
     <Card className="flex flex-col pr-10 transition-shadow hover:shadow-md">
       <CardContent className="flex flex-1 flex-col gap-3 p-4">
         <div className="flex min-w-0 items-start justify-between gap-2">
           <div className="flex min-w-0 items-start gap-2">
             <Target className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-            <h3 className="min-w-0 break-words text-sm font-semibold leading-snug tracking-tight text-foreground">
-              {goal.title}
-            </h3>
+            <div className="min-w-0">
+              <div className="font-mono text-[10px] font-semibold tracking-wide text-muted-foreground">{goal.publicId}</div>
+              <h3 className="break-words text-sm font-semibold leading-snug tracking-tight text-foreground">
+                {goal.title}
+              </h3>
+            </div>
           </div>
           <Badge variant={goal.status === "completed" ? "success" : isWork ? "primary" : "neutral"}>
             {goal.status === "completed" ? "Completed" : isWork ? "Work" : "Personal"}

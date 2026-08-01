@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { AlertCircle, CheckCircle2, CircleDot, ShieldAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
-import { useDeleteGoal, useGoals, useSetGoalLifecycle, useUpdateGoal } from "@/hooks/useGoals";
+import { useDeleteGoal, useGoalEvents, useGoals, useSetGoalLifecycle, useUpdateGoal } from "@/hooks/useGoals";
 import { useGoalPlan, useGoalPlanRevisions, useUpsertGoalPlan } from "@/hooks/useGoalPlan";
 import { useTasks } from "@/hooks/useTasks";
 import { Markdown } from "@/components/shared/Markdown";
@@ -24,6 +24,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { ContextBrainButton } from "@/features/assistant/ContextBrainButton";
+import { EntityShareActions } from "@/components/shared/EntityShareActions";
 import { ScopedCaptureBar } from "@/features/area/ScopedCaptureBar";
 import { formatDue, isOverdue } from "@/lib/dateUtils";
 import { attributionLabel } from "@/lib/actor";
@@ -65,12 +66,14 @@ export function GoalDetail() {
   const navigate = useNavigate();
   const { data: goals, isLoading: goalsLoading } = useGoals();
 
-  const goal = goals?.find((g) => g.id === goalId);
+  const goal = goals?.find((g) => g.id === goalId || g.publicId.toLowerCase() === goalId?.toLowerCase());
+  const resolvedGoalId = goal?.id ?? "";
 
-  const { data: plan } = useGoalPlan(goalId!);
-  const { data: revisions } = useGoalPlanRevisions(goalId!);
-  const { data: linkedTasks, isLoading: tasksLoading } = useTasks({ goalId: goalId! });
-  const upsert = useUpsertGoalPlan(goalId!);
+  const { data: plan } = useGoalPlan(resolvedGoalId);
+  const { data: revisions } = useGoalPlanRevisions(resolvedGoalId);
+  const { data: goalEvents } = useGoalEvents(resolvedGoalId);
+  const { data: linkedTasks, isLoading: tasksLoading } = useTasks({ goalId: resolvedGoalId });
+  const upsert = useUpsertGoalPlan(resolvedGoalId);
   const deleteGoal = useDeleteGoal();
   const lifecycle = useSetGoalLifecycle();
   const updateGoal = useUpdateGoal();
@@ -79,6 +82,10 @@ export function GoalDetail() {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [expandedRevisions, setExpandedRevisions] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (goal?.publicId && goalId !== goal.publicId) navigate(`/goals/${goal.publicId}`, { replace: true });
+  }, [goal?.publicId, goalId, navigate]);
 
   if (goalsLoading) {
     return (
@@ -209,6 +216,7 @@ export function GoalDetail() {
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="space-y-1 flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-mono text-xs font-semibold tracking-wide text-muted-foreground">{goal.publicId}</span>
                 <h1 className="text-lg font-semibold tracking-tight text-foreground">
                   {goal.title}
                 </h1>
@@ -245,6 +253,7 @@ export function GoalDetail() {
               <ProgressRing value={goal.progress} size={52} stroke={5} />
             </div>
             <div className="flex flex-wrap gap-2 sm:shrink-0 sm:flex-col">
+              <EntityShareActions publicId={goal.publicId} title={goal.title} path={`/goals/${goal.publicId}`} />
               <ContextBrainButton
                 reference={{
                   kind: "goal",
@@ -403,6 +412,28 @@ export function GoalDetail() {
           </div>
         )}
       </div>
+
+      {goalEvents && goalEvents.length > 0 && (
+        <div>
+          <SectionHeader title="Goal timeline" />
+          <div className="space-y-2">
+            {goalEvents.map((event) => (
+              <Card key={event.id}>
+                <CardContent className="space-y-1 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-medium capitalize text-foreground">{event.eventType.replace(/_/g, " ")}</span>
+                    <span className="text-[11px] text-muted-foreground">
+                      {new Date(event.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                    </span>
+                  </div>
+                  {event.note && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{event.note}</p>}
+                  <p className="text-[11px] text-muted-foreground">{attributionLabel(event, event.source)}</p>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* History section */}
       {sortedRevisions.length > 0 && (

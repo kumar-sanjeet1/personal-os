@@ -10,6 +10,7 @@ import {
   buildConversationDigest,
   canAgentUseCapability,
   mergeConversationTurns,
+  normalizeReadableId,
   normalizeVoiceTranscript,
   rankContextTasks,
   requestCredentialKind,
@@ -25,6 +26,7 @@ const BRAIN_TOKEN = process.env.BRAIN_TOKEN || "";
 const BRAIN_ACCESS_TOKENS = parseAccessTokens(process.env.BRAIN_ACCESS_TOKENS || "", BRAIN_TOKEN);
 const BRAIN_ALLOWED_ORIGIN = process.env.BRAIN_ALLOWED_ORIGIN || "http://localhost:4173";
 const BRAIN_ALLOWED_ORIGINS = new Set(BRAIN_ALLOWED_ORIGIN.split(",").map((origin) => origin.trim()).filter(Boolean));
+const TRIPZOS_APP_URL = (process.env.TRIPZOS_APP_URL || [...BRAIN_ALLOWED_ORIGINS][0] || "http://localhost:4173").replace(/\/$/, "");
 const MAX_BODY_BYTES = Number(process.env.BRAIN_MAX_BODY_BYTES || 1_048_576);
 const MAX_VOICE_BODY_BYTES = Number(process.env.BRAIN_MAX_VOICE_BODY_BYTES || 8_388_608);
 const SARVAM_API_KEY = process.env.SARVAM_API_KEY || "";
@@ -61,12 +63,13 @@ function parseAccessTokens(raw, legacyToken = "") {
     try {
       for (const entry of JSON.parse(source)) {
         if (!entry?.token) continue;
+        const role = normalizeAccessRole(entry.role);
         tokens.push({
           name: String(entry.name || entry.key || `client-${tokens.length + 1}`),
-          role: normalizeAccessRole(entry.role),
+          role,
           token: String(entry.token),
           user_id: entry.user_id || entry.userId || null,
-          agent_key: entry.agent_key || entry.agentKey || null,
+          agent_key: entry.agent_key || entry.agentKey || (role === "agent" ? String(entry.name || entry.key || "") : null),
           capabilities: Array.isArray(entry.capabilities) ? entry.capabilities.map(String) : [],
         });
       }
@@ -79,13 +82,15 @@ function parseAccessTokens(raw, legacyToken = "") {
   for (const part of source.split(",")) {
     const [name, role, token, userId, agentKey, capabilityList] = part.split(":").map((value) => value?.trim());
     if (!name || !token) continue;
+    const normalizedRole = normalizeAccessRole(role);
+    const explicitCapabilities = capabilityList ? capabilityList.split("+").filter(Boolean) : [];
     tokens.push({
       name,
-      role: normalizeAccessRole(role),
+      role: normalizedRole,
       token,
       user_id: userId || null,
-      agent_key: agentKey || null,
-      capabilities: capabilityList ? capabilityList.split("+").filter(Boolean) : [],
+      agent_key: agentKey || (normalizedRole === "agent" ? name : null),
+      capabilities: explicitCapabilities,
     });
   }
   return tokens;
@@ -284,6 +289,9 @@ function sbRowToTask(row) {
   if (!row) return null;
   return {
     id: row.id,
+    public_id: row.public_id ?? null,
+    publicId: row.public_id ?? null,
+    url: row.public_id ? `${TRIPZOS_APP_URL}/tasks/${row.public_id}` : null,
     title: row.title,
     description: row.description ?? null,
     status: row.status,
@@ -359,14 +367,25 @@ function isMissingPeopleAgentColumns(error) {
 
 /** Async repo backed by the in-memory prototype store. */
 function memoryRepo() {
+  const taskPublicId = (task) => task?.public_id || task?.publicId || (task ? `TS-${store.tasks.indexOf(task) + 1}` : null);
+  const goalPublicId = (goal) => goal?.public_id || goal?.publicId || (goal ? `GL-${store.goals.indexOf(goal) + 1}` : null);
+  const memoryTask = (reference) => store.tasks.find((task) => task.id === reference || taskPublicId(task) === normalizeReadableId(reference, "task")?.publicId) || null;
+  const memoryGoal = (reference) => store.goals.find((goal) => goal.id === reference || goalPublicId(goal) === normalizeReadableId(reference, "goal")?.publicId) || null;
   return {
+    async resolveTaskId(reference) {
+      return memoryTask(reference)?.id || null;
+    },
+    async resolveGoalId(reference) {
+      return memoryGoal(reference)?.id || null;
+    },
     async searchTasks(query) {
       return search(query);
     },
     async getTask(id) {
+      const resolved = memoryTask(id);
       return {
-        task: store.tasks.find((t) => t.id === id) || null,
-        events: store.events.filter((e) => e.task_id === id),
+        task: resolved ? { ...resolved, public_id: taskPublicId(resolved), publicId: taskPublicId(resolved), url: `${TRIPZOS_APP_URL}/tasks/${taskPublicId(resolved)}` } : null,
+        events: store.events.filter((e) => e.task_id === resolved?.id),
       };
     },
     async getTimeline(id) {
@@ -379,7 +398,11 @@ function memoryRepo() {
       return updateTask(id, { ...(changes || {}), note }, source);
     },
     async getGoals(scope) {
-      return store.goals.filter((g) => !scope || g.scope === scope);
+      return store.goals.filter((g) => !scope || g.scope === scope).map((goal) => ({ ...goal, public_id: goalPublicId(goal), publicId: goalPublicId(goal), url: `${TRIPZOS_APP_URL}/goals/${goalPublicId(goal)}` }));
+    },
+    async getGoal(id) {
+      const goal = memoryGoal(id);
+      return goal ? { goal: { ...goal, public_id: goalPublicId(goal), publicId: goalPublicId(goal), url: `${TRIPZOS_APP_URL}/goals/${goalPublicId(goal)}` }, events: [], plan: null } : null;
     },
     async updateGoal(id, changes = {}) {
       const index = store.goals.findIndex((g) => g.id === id);
@@ -795,6 +818,40 @@ function memoryRepo() {
 function supabaseRepo() {
   const tasksSelect = () => supabase.from("tasks").select(SB_TASK_SELECT);
 
+  async function resolveEntityReference(reference, entityType, ownerOverride = null) {
+    const ownerId = ownerOverride || await getOwnerId();
+    const raw = String(reference || "").trim();
+    if (!raw) return null;
+    const readable = normalizeReadableId(raw, entityType);
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(raw) ? raw : null;
+    if (!readable && !uuid) return null;
+    const table = entityType === "task" ? "tasks" : "goals";
+    let query = supabase.from(table).select("id,owner_id,public_id,title").eq("owner_id", ownerId);
+    query = readable ? query.eq("public_id", readable.publicId) : query.eq("id", uuid);
+    const { data, error } = await bounded(query).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) return null;
+    console.log(JSON.stringify({ event: "entity_reference_resolved", entityType, inputKind: readable ? "public_id" : "uuid", publicId: data.public_id, workspaceScoped: true }));
+    return data;
+  }
+
+  async function resolveTaskId(reference, ownerOverride = null) {
+    return (await resolveEntityReference(reference, "task", ownerOverride))?.id || null;
+  }
+
+  async function resolveGoalId(reference, ownerOverride = null) {
+    return (await resolveEntityReference(reference, "goal", ownerOverride))?.id || null;
+  }
+
+  function goalResponse(row) {
+    if (!row) return null;
+    return {
+      ...row,
+      publicId: row.public_id ?? null,
+      url: row.public_id ? `${TRIPZOS_APP_URL}/goals/${row.public_id}` : null,
+    };
+  }
+
   // Resolve a stream NAME (e.g. "Growth") to its real id — never streams[0].
   let streamMap = null;
   async function resolveStreamId(name) {
@@ -833,6 +890,7 @@ function supabaseRepo() {
     const { error } = await supabase.from("task_events").insert({
       task_id: taskId,
       owner_id: ownerId,
+      entity_public_id: after?.public_id || after?.publicId || before?.public_id || before?.publicId || null,
       event_type: eventType,
       note: note ?? null,
       before_value: before ?? null,
@@ -847,8 +905,16 @@ function supabaseRepo() {
   }
 
   async function searchTasks(query) {
+    const ownerId = await getOwnerId();
+    const readableMatch = String(query || "").match(/\bT\s*S[\s_#-]*[1-9][0-9]*\b/i);
+    const readable = readableMatch ? normalizeReadableId(readableMatch[0], "task") : null;
+    if (readable) {
+      const { data, error } = await bounded(tasksSelect().eq("owner_id", ownerId).eq("public_id", readable.publicId)).maybeSingle();
+      if (error) throw new Error(error.message);
+      return data ? [{ ...sbRowToTask(data), confidence: 1 }] : [];
+    }
     const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
-    const { data, error } = await bounded(tasksSelect().order("updated_at", { ascending: false }).limit(200));
+    const { data, error } = await bounded(tasksSelect().eq("owner_id", ownerId).order("updated_at", { ascending: false }).limit(200));
     if (error) throw new Error(error.message);
     return (data || [])
       .map(sbRowToTask)
@@ -862,21 +928,29 @@ function supabaseRepo() {
   }
 
   async function getTask(id) {
-    const { data, error } = await tasksSelect().eq("id", id).maybeSingle();
+    const ownerId = await getOwnerId();
+    const resolvedId = await resolveTaskId(id, ownerId);
+    if (!resolvedId) return { task: null, events: [] };
+    const { data, error } = await tasksSelect().eq("id", resolvedId).eq("owner_id", ownerId).maybeSingle();
     if (error) throw new Error(error.message);
     const { data: events } = await supabase
       .from("task_events")
       .select("*")
-      .eq("task_id", id)
+      .eq("task_id", resolvedId)
+      .eq("owner_id", ownerId)
       .order("created_at", { ascending: false });
     return { task: sbRowToTask(data), events: events || [] };
   }
 
   async function getTimeline(id) {
+    const ownerId = await getOwnerId();
+    const resolvedId = await resolveTaskId(id, ownerId);
+    if (!resolvedId) return null;
     const { data, error } = await supabase
       .from("task_events")
       .select("*")
-      .eq("task_id", id)
+      .eq("task_id", resolvedId)
+      .eq("owner_id", ownerId)
       .order("created_at", { ascending: false });
     if (error) throw new Error(error.message);
     return data || [];
@@ -918,7 +992,9 @@ function supabaseRepo() {
   async function updateTask(id, changes = {}, note, source, actor = null) {
     // Service-role bypasses RLS, so scope every mutation to the owner explicitly.
     const ownerId = await getOwnerId();
-    const { data: beforeRow } = await bounded(tasksSelect().eq("id", id).eq("owner_id", ownerId)).maybeSingle();
+    const resolvedId = await resolveTaskId(id, ownerId);
+    if (!resolvedId) return null;
+    const { data: beforeRow } = await bounded(tasksSelect().eq("id", resolvedId).eq("owner_id", ownerId)).maybeSingle();
     if (!beforeRow) return null;
     const before = sbRowToTask(beforeRow);
     const warnings = [];
@@ -973,31 +1049,48 @@ function supabaseRepo() {
     const { data, error } = await supabase
       .from("tasks")
       .update(patch)
-      .eq("id", id)
+      .eq("id", resolvedId)
       .eq("owner_id", ownerId)
       .select(SB_TASK_SELECT)
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!data) return null;
     const after = sbRowToTask(data);
-    await sbEvent(id, ownerId, eventType || "updated", note ?? changeNote ?? "Task updated", before, after, source, actor);
+    await sbEvent(resolvedId, ownerId, eventType || "updated", note ?? changeNote ?? "Task updated", before, after, source, actor);
     if (warnings.length) after.warnings = warnings;
     return after;
   }
 
   async function getGoals(scope) {
-    const { data, error } = await supabase.from("goals").select("*, area:areas(kind)");
+    const ownerId = await getOwnerId();
+    const { data, error } = await supabase.from("goals").select("*, area:areas(kind)").eq("owner_id", ownerId);
     if (error) throw new Error(error.message);
-    const goals = data || [];
+    const goals = (data || []).map(goalResponse);
     return scope ? goals.filter((g) => g.area?.kind === scope) : goals;
   }
 
-  async function updateGoal(id, changes = {}, note, source) {
+  async function getGoal(id) {
     const ownerId = await getOwnerId();
+    const resolvedId = await resolveGoalId(id, ownerId);
+    if (!resolvedId) return null;
+    const [{ data: goal, error }, { data: events, error: eventsError }, plan] = await Promise.all([
+      supabase.from("goals_with_rollup").select("*, area:areas(kind)").eq("id", resolvedId).eq("owner_id", ownerId).maybeSingle(),
+      supabase.from("goal_events").select("*").eq("goal_id", resolvedId).eq("owner_id", ownerId).order("created_at", { ascending: false }),
+      getGoalPlan(resolvedId),
+    ]);
+    if (error) throw new Error(error.message);
+    if (eventsError) throw new Error(eventsError.message);
+    return goal ? { goal: goalResponse(goal), events: events || [], plan } : null;
+  }
+
+  async function updateGoal(id, changes = {}, note, source, actor = null) {
+    const ownerId = await getOwnerId();
+    const resolvedId = await resolveGoalId(id, ownerId);
+    if (!resolvedId) return null;
     const { data: before, error: beforeError } = await supabase
       .from("goals")
       .select("*")
-      .eq("id", id)
+      .eq("id", resolvedId)
       .eq("owner_id", ownerId)
       .maybeSingle();
     if (beforeError) throw new Error(beforeError.message);
@@ -1017,42 +1110,66 @@ function supabaseRepo() {
     if (changes.streamId !== undefined) patch.stream_id = changes.streamId;
     if (changes.project_id !== undefined) patch.project_id = changes.project_id;
     if (changes.projectId !== undefined) patch.project_id = changes.projectId;
+    if (changes.progress_mode !== undefined && ["metric", "task"].includes(changes.progress_mode)) patch.progress_mode = changes.progress_mode;
+    if (changes.progressMode !== undefined && ["metric", "task"].includes(changes.progressMode)) patch.progress_mode = changes.progressMode;
 
     const { data, error } = await supabase
       .from("goals")
       .update(patch)
-      .eq("id", id)
+      .eq("id", resolvedId)
       .eq("owner_id", ownerId)
       .select("*")
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!data) return null;
-    console.log(`goal updated via ${safeSource(source)}: ${id}${note ? ` (${note})` : ""}`);
-    return { ...data, before };
+    const after = goalResponse(data);
+    const { error: eventError } = await supabase.from("goal_events").insert({
+      owner_id: ownerId,
+      goal_id: resolvedId,
+      entity_public_id: data.public_id,
+      event_type: "updated",
+      note: note || "Goal updated.",
+      before_value: before,
+      after_value: data,
+      actor_user_id: actor?.user_id || null,
+      actor_agent_key: actorAgentKey(actor),
+      actor_name: readableActorName(actor),
+      actor_role: actor?.role || null,
+      actor_source: safeSource(source),
+      source: safeSource(source),
+    });
+    if (eventError) {
+      if (STRICT_AUDIT) throw new Error(`goal event failed: ${eventError.message}`);
+      console.error("goal_events insert failed (non-fatal):", eventError.message);
+    }
+    console.log(`goal updated via ${safeSource(source)}: ${data.public_id || resolvedId}${note ? ` (${note})` : ""}`);
+    return { ...after, before };
   }
 
   async function deleteGoal(id, note, source) {
     const ownerId = await getOwnerId();
+    const resolvedId = await resolveGoalId(id, ownerId);
+    if (!resolvedId) return null;
     const { data: goal, error: loadError } = await supabase
       .from("goals")
       .select("*")
-      .eq("id", id)
+      .eq("id", resolvedId)
       .eq("owner_id", ownerId)
       .maybeSingle();
     if (loadError) throw new Error(loadError.message);
     if (!goal) return null;
 
     const [{ error: taskError }, { error: milestoneError }] = await Promise.all([
-      supabase.from("tasks").update({ goal_id: null, updated_at: new Date().toISOString() }).eq("goal_id", id).eq("owner_id", ownerId),
-      supabase.from("milestones").update({ goal_id: null, updated_at: new Date().toISOString() }).eq("goal_id", id).eq("owner_id", ownerId),
+      supabase.from("tasks").update({ goal_id: null, updated_at: new Date().toISOString() }).eq("goal_id", resolvedId).eq("owner_id", ownerId),
+      supabase.from("milestones").update({ goal_id: null, updated_at: new Date().toISOString() }).eq("goal_id", resolvedId).eq("owner_id", ownerId),
     ]);
     if (taskError) throw new Error(taskError.message);
     if (milestoneError) throw new Error(milestoneError.message);
 
-    const { error } = await supabase.from("goals").delete().eq("id", id).eq("owner_id", ownerId);
+    const { error } = await supabase.from("goals").delete().eq("id", resolvedId).eq("owner_id", ownerId);
     if (error) throw new Error(error.message);
-    console.log(`goal deleted via ${safeSource(source)}: ${id}${note ? ` (${note})` : ""}`);
-    return { deleted: true, id, title: goal.title };
+    console.log(`goal deleted via ${safeSource(source)}: ${goal.public_id || resolvedId}${note ? ` (${note})` : ""}`);
+    return { deleted: true, id: resolvedId, publicId: goal.public_id, title: goal.title };
   }
 
   async function getProject(id) {
@@ -1083,7 +1200,7 @@ function supabaseRepo() {
     return {
       date: date || null,
       tasks: (tasks.data || []).map(sbRowToTask),
-      goals: goals.data || [],
+      goals: (goals.data || []).map(goalResponse),
       proposals: proposals.data || [],
     };
   }
@@ -1109,7 +1226,7 @@ function supabaseRepo() {
   async function findLegacyProposalTask(ownerId, text) {
     const uuid = String(text || "").match(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i)?.[0];
     if (uuid) {
-      const { data, error } = await bounded(tasksSelect().eq("owner_id", ownerId).eq("id", uuid).maybeSingle());
+      const { data, error } = await bounded(tasksSelect().eq("owner_id", ownerId).eq("id", uuid)).maybeSingle();
       if (error) throw new Error(error.message);
       if (data) return sbRowToTask(data);
     }
@@ -1444,9 +1561,13 @@ function supabaseRepo() {
   async function agentUpdateTask(taskId, agentKey, input = {}, source, actor = null) {
     const agent = await resolveAgent(agentKey);
     const ownerId = await getOwnerId();
-    const assigned = await supabase.from("tasks").select("id,assignee_id").eq("id", taskId).eq("owner_id", ownerId).maybeSingle();
+    const resolvedId = await resolveTaskId(taskId, ownerId);
+    if (!resolvedId) throw new Error(`Task not found: ${taskId}`);
+    const assigned = await supabase.from("tasks").select("id,assignee_id").eq("id", resolvedId).eq("owner_id", ownerId).maybeSingle();
     if (assigned.error) throw new Error(assigned.error.message);
-    if (!assigned.data || assigned.data.assignee_id !== agent.id) throw new Error("Agents may only manage tasks assigned to themselves.");
+    if (!assigned.data || (!canAgentUseCapability(actor, "task:manage_all") && assigned.data.assignee_id !== agent.id)) {
+      throw new Error("This agent may only manage tasks assigned to itself.");
+    }
     const statusUpdate = await supabase
       .from("people")
       .update({ status: input.agentStatus || "working", last_seen_at: new Date().toISOString() })
@@ -1454,7 +1575,7 @@ function supabaseRepo() {
       .eq("owner_id", ownerId);
     if (statusUpdate.error && !isMissingPeopleAgentColumns(statusUpdate.error)) throw new Error(statusUpdate.error.message);
     const task = await updateTask(
-      taskId,
+      resolvedId,
       {
         ...(input.status ? { status: input.status } : {}),
         ...(input.changes || {}),
@@ -2011,11 +2132,13 @@ function supabaseRepo() {
    *  task_events cascade via FK). Returns null if the task doesn't exist. */
   async function deleteTask(id) {
     const ownerId = await getOwnerId();
-    const { data: row } = await bounded(tasksSelect().eq("id", id).eq("owner_id", ownerId)).maybeSingle();
+    const resolvedId = await resolveTaskId(id, ownerId);
+    if (!resolvedId) return null;
+    const { data: row } = await bounded(tasksSelect().eq("id", resolvedId).eq("owner_id", ownerId)).maybeSingle();
     if (!row) return null;
-    const { error } = await supabase.from("tasks").delete().eq("id", id).eq("owner_id", ownerId);
+    const { error } = await supabase.from("tasks").delete().eq("id", resolvedId).eq("owner_id", ownerId);
     if (error) throw new Error(error.message);
-    return { deleted: true, id, title: row.title };
+    return { deleted: true, id: resolvedId, publicId: row.public_id, title: row.title };
   }
 
   async function prepareWeeklyReview(date) {
@@ -2029,35 +2152,39 @@ function supabaseRepo() {
       date: date || null,
       open_tasks: mapped.filter((t) => t.status !== "done"),
       completed_tasks: mapped.filter((t) => t.status === "done"),
-      goals: goals.data || [],
+      goals: (goals.data || []).map(goalResponse),
       pending_proposals: proposals.data || [],
     };
   }
 
   async function getGoalPlan(goalId) {
     const ownerId = await getOwnerId();
+    const resolvedId = await resolveGoalId(goalId, ownerId);
+    if (!resolvedId) return null;
     const { data, error } = await supabase.from("goal_plans")
-      .select("*").eq("goal_id", goalId).eq("owner_id", ownerId).maybeSingle();
+      .select("*").eq("goal_id", resolvedId).eq("owner_id", ownerId).maybeSingle();
     if (error) throw new Error(error.message);
     return data || null;   // { ..., content_md } or null
   }
 
   async function upsertGoalPlan(goalId, content, note, source, actor = null) {
     const ownerId = await getOwnerId();
+    const resolvedId = await resolveGoalId(goalId, ownerId);
+    if (!resolvedId) return null;
     // verify the goal exists & is owned
     const { data: goal, error: gErr } = await supabase.from("goals")
-      .select("id").eq("id", goalId).eq("owner_id", ownerId).maybeSingle();
+      .select("id,public_id").eq("id", resolvedId).eq("owner_id", ownerId).maybeSingle();
     if (gErr) throw new Error(gErr.message);
     if (!goal) return null;
     const nowIso = new Date().toISOString();
     const { data: plan, error: pErr } = await supabase.from("goal_plans")
-      .upsert({ owner_id: ownerId, goal_id: goalId, content_md: String(content ?? ""), updated_at: nowIso }, { onConflict: "goal_id" })
+      .upsert({ owner_id: ownerId, goal_id: resolvedId, content_md: String(content ?? ""), updated_at: nowIso }, { onConflict: "goal_id" })
       .select("*").single();
     if (pErr) throw new Error(pErr.message);
     // append a revision (best-effort, mirror sbEvent + STRICT_AUDIT handling)
     try {
       const { error: rErr } = await supabase.from("goal_plan_revisions").insert({
-        owner_id: ownerId, goal_plan_id: plan.id, goal_id: goalId,
+        owner_id: ownerId, goal_plan_id: plan.id, goal_id: resolvedId,
         content_md: plan.content_md, note: note ?? null, source: safeSource(source),
         ...eventActorFields(actor, source),
       });
@@ -2067,12 +2194,15 @@ function supabaseRepo() {
   }
 
   return {
+    resolveTaskId,
+    resolveGoalId,
     searchTasks,
     getTask,
     getTimeline,
     createTask,
     updateTask,
     getGoals,
+    getGoal,
     updateGoal,
     deleteGoal,
     getProject,
@@ -2870,11 +3000,12 @@ const toolDefinitions = [
   ["brain_context", "Retrieve compact, source-linked context before planning or mutation.", objectSchema({ query: string("Natural-language question or update"), depth: { type: "string", enum: ["brief", "standard", "deep"] } }, ["query"])],
   ["brain_search", "Search tasks and indexed records.", objectSchema({ query: string("Search query") }, ["query"])],
   ["brain_get_project", "Get a project summary and its related tasks.", objectSchema({ project_id: string("Project id") }, ["project_id"])],
-  ["brain_get_task", "Get a task and its append-only event timeline.", objectSchema({ task_id: string("Task id") }, ["task_id"])],
-  ["brain_get_timeline", "Get the audited task timeline.", objectSchema({ task_id: string("Task id") }, ["task_id"])],
+  ["brain_get_task", "Get a task and its append-only event timeline by TS-### readable id or legacy UUID.", objectSchema({ task_id: string("Task readable id such as TS-150, or legacy UUID") }, ["task_id"])],
+  ["brain_get_timeline", "Get the audited task timeline by TS-### readable id or legacy UUID.", objectSchema({ task_id: string("Task readable id such as TS-150, or legacy UUID") }, ["task_id"])],
   ["brain_get_goals", "List goals, optionally filtered by scope.", objectSchema({ scope: string("Optional work or personal scope") })],
-  ["brain_update_goal", "Update an existing goal. `changes` may include title, metric, currentValue/current_value, targetValue/target_value, targetDate/target_date, tags, streamId/stream_id, or projectId/project_id. Retrieve goals first and use an exact goal id.", objectSchema({ goal_id: string("Goal id"), changes: { type: "object" }, note: string("Reason for the update") }, ["goal_id", "changes"])],
-  ["brain_delete_goal", "Delete a duplicate or junk goal. Linked tasks and milestones are preserved but unlinked from the deleted goal.", objectSchema({ goal_id: string("Goal id"), note: string("Reason for deletion") }, ["goal_id"])],
+  ["brain_get_goal", "Get one goal, its rollup, plan, and attributed event timeline by GL-### readable id or legacy UUID.", objectSchema({ goal_id: string("Goal readable id such as GL-10, or legacy UUID") }, ["goal_id"])],
+  ["brain_update_goal", "Update an existing goal and append an attributed event. `changes` may include title, metric, currentValue/current_value, targetValue/target_value, targetDate/target_date, tags, streamId/stream_id, or projectId/project_id. Accepts a GL-### readable id or legacy UUID.", objectSchema({ goal_id: string("Goal readable id such as GL-10, or legacy UUID"), changes: { type: "object" }, note: string("Reason or progress note") }, ["goal_id", "changes"])],
+  ["brain_delete_goal", "Delete a duplicate or junk goal. Linked tasks and milestones are preserved but unlinked from the deleted goal.", objectSchema({ goal_id: string("GL-### readable id or legacy UUID"), note: string("Reason for deletion") }, ["goal_id"])],
   ["brain_get_today", "Get tasks due today (or for an explicit ISO date). Defaults to today in the owner's timezone when no date is given.", objectSchema({ date: string("Optional ISO date YYYY-MM-DD; defaults to today") })],
   ["brain_get_week", "Get tasks, goals, and proposals for weekly planning.", objectSchema({ date: string("ISO date within the requested week") })],
   ["brain_get_stream_knowledge", "Get canonical markdown knowledge for a stream, including version, pending updates, events, and source ids. Agents must call this before planning or working on stream tasks.", objectSchema({ stream_id: string("Stream id") }, ["stream_id"])],
@@ -2890,25 +3021,25 @@ const toolDefinitions = [
   ["brain_approve_stream_knowledge_update", "Approve a pending stream knowledge update and append it to canonical markdown.", objectSchema({ update_id: string("Knowledge update proposal id") }, ["update_id"])],
   ["brain_reject_stream_knowledge_update", "Reject a pending stream knowledge update without changing canonical markdown.", objectSchema({ update_id: string("Knowledge update proposal id") }, ["update_id"])],
   ["brain_capture", "Capture a rough natural-language task. Parses Area:/Stream:/today|tomorrow|YYYY-MM-DD/HH:MM am-pm/priority and returns the created task plus a `parsed` summary.", objectSchema({ raw_message: string("Natural-language capture") }, ["raw_message"])],
-  ["brain_record_event", "Update a task and append an audited event. `changes` may include: title, description, status, priority, due_at (ISO, preferred), due_date, effort_minutes/effortMinutes, area, stream, stream_id/streamId, project_id/projectId, goal_id/goalId, assignee_id/assigneeId, and review fields. The result lists unsupported fields under `warnings`.", objectSchema({ task_id: string("Task id"), changes: { type: "object" }, note: string("Reason or progress note") }, ["task_id", "changes"])],
-  ["brain_delete_task", "Permanently delete a task (hard delete; its events cascade). Use to remove junk/duplicate captures.", objectSchema({ task_id: string("Task id") }, ["task_id"])],
+  ["brain_record_event", "Update a task by TS-### readable id or legacy UUID and append an audited event. `changes` may include: title, description, status, priority, due_at, effort, links, assignment, and review fields. The result lists unsupported fields under `warnings`.", objectSchema({ task_id: string("Task readable id such as TS-150, or legacy UUID"), changes: { type: "object" }, note: string("Reason or progress note") }, ["task_id", "changes"])],
+  ["brain_delete_task", "Permanently delete a task (hard delete; its events cascade). Use to remove junk/duplicate captures.", objectSchema({ task_id: string("TS-### readable id or legacy UUID") }, ["task_id"])],
   ["brain_propose_reschedule", "Create an approval-required scheduling proposal.", objectSchema({ reason: string("Why the plan should change"), changes: { type: "array", items: { type: "string" } } }, ["reason", "changes"])],
   ["brain_approve_proposal", "Approve or reject a pending proposal.", objectSchema({ proposal_id: string("Proposal id"), decision: { type: "string", enum: ["approved", "rejected"] } }, ["proposal_id", "decision"])],
   ["brain_prepare_weekly_review", "Summarize the current planning week.", objectSchema({ date: string("ISO date within the requested week") })],
-  ["brain_get_plan", "Fetch a goal's markdown plan (its current content, or null if none).", objectSchema({ goal_id: string("Goal id") }, ["goal_id"])],
-  ["brain_update_plan", "Create or replace a goal's markdown plan. Writes an audited revision (source=mcp). Use to draft/update the plan as the goal evolves.", objectSchema({ goal_id: string("Goal id"), content: string("Full markdown plan content"), note: string("Optional reason for the update") }, ["goal_id", "content"])],
+  ["brain_get_plan", "Fetch a goal's markdown plan (its current content, or null if none).", objectSchema({ goal_id: string("GL-### readable id or legacy UUID") }, ["goal_id"])],
+  ["brain_update_plan", "Create or replace a goal's markdown plan. Writes an audited revision (source=mcp). Use to draft/update the plan as the goal evolves.", objectSchema({ goal_id: string("GL-### readable id or legacy UUID"), content: string("Full markdown plan content"), note: string("Optional reason for the update") }, ["goal_id", "content"])],
   ["brain_get_agents", "List assignable OpenClaw/AI agents registered in TripzOS People.", objectSchema({})],
   ["brain_get_agent", "Get one agent and its active task queue.", objectSchema({ agent_key: string("Stable agent key, e.g. openclaw-main") }, ["agent_key"])],
   ["brain_get_agent_tasks", "Get tasks assigned to an agent. status may be active, all, todo, progress, blocked, done, or skipped.", objectSchema({ agent_key: string("Stable agent key"), status: string("Optional status filter; defaults to active") }, ["agent_key"])],
-  ["brain_assign_task", "Assign a task to an agent and append an audited event.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), note: string("Optional assignment note") }, ["task_id", "agent_key"])],
-  ["brain_assign_person_task", "Assign or unassign a task to a human/person id. Pass assignee_id=null to unassign.", objectSchema({ task_id: string("Task id"), assignee_id: string("People id, or null to unassign"), note: string("Optional assignment note") }, ["task_id"])],
-  ["brain_request_task_review", "Request owner review for a task. Use action=complete or action=skip; this does not mark the task final.", objectSchema({ task_id: string("Task id"), action: { type: "string", enum: ["complete", "skip"] }, note: string("Review note") }, ["task_id", "action"])],
-  ["brain_approve_task_review", "Owner/admin only: approve a task review request and finalize it as done or skipped.", objectSchema({ task_id: string("Task id"), note: string("Approval note") }, ["task_id"])],
-  ["brain_send_back_task_review", "Owner/admin only: send an in-review task back to in progress.", objectSchema({ task_id: string("Task id"), note: string("Reason for sending back") }, ["task_id"])],
-  ["brain_agent_start_task", "Mark an assigned task as in progress for an agent and append an audited event.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), note: string("Optional start note") }, ["task_id", "agent_key"])],
-  ["brain_agent_update_task", "Append agent progress and optionally patch task fields. changes may include title, description, priority, due_at, effortMinutes, etc.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), note: string("Progress note"), changes: { type: "object" }, status: string("Optional task status") }, ["task_id", "agent_key", "note"])],
-  ["brain_agent_complete_task", "Mark an agent task complete with a summary/artifacts note.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), summary: string("Completion summary"), artifacts: { type: "array", items: { type: "string" } } }, ["task_id", "agent_key", "summary"])],
-  ["brain_agent_block_task", "Mark an agent task blocked with a reason.", objectSchema({ task_id: string("Task id"), agent_key: string("Stable agent key"), reason: string("Blocker reason") }, ["task_id", "agent_key", "reason"])],
+  ["brain_assign_task", "Assign a task to an agent and append an audited event.", objectSchema({ task_id: string("TS-### readable id or legacy UUID"), agent_key: string("Stable agent key"), note: string("Optional assignment note") }, ["task_id", "agent_key"])],
+  ["brain_assign_person_task", "Assign or unassign a task to a human/person id. Pass assignee_id=null to unassign.", objectSchema({ task_id: string("TS-### readable id or legacy UUID"), assignee_id: string("People id, or null to unassign"), note: string("Optional assignment note") }, ["task_id"])],
+  ["brain_request_task_review", "Request owner review for a task. Use action=complete or action=skip; this does not mark the task final.", objectSchema({ task_id: string("TS-### readable id or legacy UUID"), action: { type: "string", enum: ["complete", "skip"] }, note: string("Review note") }, ["task_id", "action"])],
+  ["brain_approve_task_review", "Owner/admin only: approve a task review request and finalize it as done or skipped.", objectSchema({ task_id: string("TS-### readable id or legacy UUID"), note: string("Approval note") }, ["task_id"])],
+  ["brain_send_back_task_review", "Owner/admin only: send an in-review task back to in progress.", objectSchema({ task_id: string("TS-### readable id or legacy UUID"), note: string("Reason for sending back") }, ["task_id"])],
+  ["brain_agent_start_task", "Mark a task as in progress for an authorized agent and append an audited event.", objectSchema({ task_id: string("TS-### readable id or legacy UUID"), agent_key: string("Stable agent key"), note: string("Optional start note") }, ["task_id", "agent_key"])],
+  ["brain_agent_update_task", "Append agent progress and optionally patch task fields. changes may include title, description, priority, due_at, effortMinutes, etc.", objectSchema({ task_id: string("TS-### readable id or legacy UUID"), agent_key: string("Stable agent key"), note: string("Progress note"), changes: { type: "object" }, status: string("Optional task status") }, ["task_id", "agent_key", "note"])],
+  ["brain_agent_complete_task", "Mark an authorized agent task complete with a summary/artifacts note.", objectSchema({ task_id: string("TS-### readable id or legacy UUID"), agent_key: string("Stable agent key"), summary: string("Completion summary"), artifacts: { type: "array", items: { type: "string" } } }, ["task_id", "agent_key", "summary"])],
+  ["brain_agent_block_task", "Mark an authorized agent task blocked with a reason.", objectSchema({ task_id: string("TS-### readable id or legacy UUID"), agent_key: string("Stable agent key"), reason: string("Blocker reason") }, ["task_id", "agent_key", "reason"])],
   ["brain_agent_checkin", "Update agent availability/status without changing a task.", objectSchema({ agent_key: string("Stable agent key"), status: { type: "string", enum: ["idle", "working", "blocked", "offline"] }, note: string("Optional check-in note") }, ["agent_key", "status"])],
   ["workspace_create_proposal", "Create an admin-reviewable Workspace proposal with an execution brief and suggested task items. Does not create tasks.", objectSchema({
     title: string("Proposal title"),
@@ -2959,7 +3090,7 @@ const COLLAB_MUTATION_ROLES = ["admin", "team", "agent"];
 const ADMIN_TOOL_ROLES = ["admin"];
 
 const TOOL_ACCESS = new Map(Object.entries({
-  brain_update_goal: TEAM_MUTATION_ROLES,
+  brain_update_goal: COLLAB_MUTATION_ROLES,
   brain_delete_goal: ADMIN_TOOL_ROLES,
   brain_propose_stream_knowledge_update: COLLAB_MUTATION_ROLES,
   brain_approve_stream_knowledge_update: ADMIN_TOOL_ROLES,
@@ -2969,9 +3100,9 @@ const TOOL_ACCESS = new Map(Object.entries({
   brain_delete_task: ADMIN_TOOL_ROLES,
   brain_propose_reschedule: TEAM_MUTATION_ROLES,
   brain_approve_proposal: ADMIN_TOOL_ROLES,
-  brain_update_plan: TEAM_MUTATION_ROLES,
-  brain_assign_task: TEAM_MUTATION_ROLES,
-  brain_assign_person_task: TEAM_MUTATION_ROLES,
+  brain_update_plan: COLLAB_MUTATION_ROLES,
+  brain_assign_task: COLLAB_MUTATION_ROLES,
+  brain_assign_person_task: COLLAB_MUTATION_ROLES,
   brain_request_task_review: COLLAB_MUTATION_ROLES,
   brain_approve_task_review: ADMIN_TOOL_ROLES,
   brain_send_back_task_review: ADMIN_TOOL_ROLES,
@@ -2999,11 +3130,20 @@ function ensureToolAccess(name, actor) {
   if (role === "agent" && name === "brain_capture" && !canAgentUseCapability(actor, "task:create")) {
     throw new Error(`${name}: this agent is not allowed to create tasks`);
   }
-  if (role === "agent" && name === "brain_record_event" && !canAgentUseCapability(actor, "task:manage_assigned")) {
-    throw new Error(`${name}: this agent is not allowed to update assigned tasks`);
+  if (role === "agent" && name === "brain_record_event" && !canAgentUseCapability(actor, "task:manage_assigned") && !canAgentUseCapability(actor, "task:manage_all")) {
+    throw new Error(`${name}: this agent is not allowed to update tasks`);
   }
-  if (role === "agent" && name.startsWith("brain_agent_") && !canAgentUseCapability(actor, "task:manage_assigned")) {
-    throw new Error(`${name}: this agent is not allowed to manage assigned tasks`);
+  if (role === "agent" && name.startsWith("brain_agent_") && !canAgentUseCapability(actor, "task:manage_assigned") && !canAgentUseCapability(actor, "task:manage_all")) {
+    throw new Error(`${name}: this agent is not allowed to manage tasks`);
+  }
+  if (role === "agent" && ["brain_assign_task", "brain_assign_person_task"].includes(name) && !canAgentUseCapability(actor, "task:manage_all")) {
+    throw new Error(`${name}: this agent is not allowed to reassign workspace tasks`);
+  }
+  if (role === "agent" && name === "brain_update_goal" && !canAgentUseCapability(actor, "goal:manage")) {
+    throw new Error(`${name}: this agent is not allowed to update goals`);
+  }
+  if (role === "agent" && name === "brain_update_plan" && !canAgentUseCapability(actor, "goal:plan")) {
+    throw new Error(`${name}: this agent is not allowed to update goal plans`);
   }
 }
 
@@ -3012,8 +3152,11 @@ function canUseTool(name, actor) {
   const allowedRoles = TOOL_ACCESS.get(name) || READ_TOOL_ROLES;
   if (!allowedRoles.includes(role)) return false;
   if (role === "agent" && name === "brain_capture") return canAgentUseCapability(actor, "task:create");
-  if (role === "agent" && name === "brain_record_event") return canAgentUseCapability(actor, "task:manage_assigned");
-  if (role === "agent" && name.startsWith("brain_agent_")) return canAgentUseCapability(actor, "task:manage_assigned");
+  if (role === "agent" && name === "brain_record_event") return canAgentUseCapability(actor, "task:manage_assigned") || canAgentUseCapability(actor, "task:manage_all");
+  if (role === "agent" && name.startsWith("brain_agent_")) return canAgentUseCapability(actor, "task:manage_assigned") || canAgentUseCapability(actor, "task:manage_all");
+  if (role === "agent" && ["brain_assign_task", "brain_assign_person_task"].includes(name)) return canAgentUseCapability(actor, "task:manage_all");
+  if (role === "agent" && name === "brain_update_goal") return canAgentUseCapability(actor, "goal:manage");
+  if (role === "agent" && name === "brain_update_plan") return canAgentUseCapability(actor, "goal:plan");
   return true;
 }
 
@@ -3047,7 +3190,7 @@ const TOOL_CATEGORIES = {
   goals: {
     label: "Goals and plans",
     purpose: "Inspect or maintain measurable goals and their markdown execution plans.",
-    workflow: ["brain_get_goals", "brain_get_plan", "brain_update_goal or brain_update_plan", "brain_get_goals to verify"],
+    workflow: ["brain_get_goals", "brain_get_goal", "brain_update_goal or brain_update_plan", "brain_get_goal to verify"],
   },
   knowledge: {
     label: "Stream knowledge",
@@ -3056,7 +3199,7 @@ const TOOL_CATEGORIES = {
   },
   agents: {
     label: "Agent work",
-    purpose: "Discover agents and manage work assigned to a token-bound OpenClaw agent.",
+    purpose: "Discover agents and report work through token-bound identities and explicit capabilities.",
     workflow: ["brain_get_agents", "brain_get_agent_tasks", "brain_agent_start_task", "brain_agent_update_task", "brain_agent_complete_task or brain_agent_block_task"],
   },
   workspace: {
@@ -3091,7 +3234,7 @@ function toolWhenToUse(name, category) {
   if (name.startsWith("brain_get_") || name.startsWith("workspace_get_")) return "Use for a read-only authoritative lookup before choosing or verifying a mutation.";
   if (name.includes("approve") || name.includes("reject") || name.includes("send_back")) return "Use only after an explicit owner/admin decision on an existing pending record.";
   if (name.includes("propose") || name.includes("request_")) return "Use when the change needs review; this records a pending proposal/request without silently finalizing it.";
-  if (name.startsWith("brain_agent_")) return "Use by the authenticated, token-bound agent to report the lifecycle of work assigned to that same agent.";
+  if (name.startsWith("brain_agent_")) return "Use by the authenticated, token-bound agent to report task lifecycle; task:manage_all may target any workspace task.";
   if (name.startsWith("workspace_")) return "Use for a multi-step initiative that should be discussed and approved before normal tasks are created.";
   if (category === "tasks") return "Use after resolving the exact task and confirming that the requested state change is authorized.";
   if (category === "goals") return "Use after resolving the exact goal; task rollups remain server-computed and should not be manually fabricated.";
@@ -3113,11 +3256,14 @@ function toolRelatedNames(name) {
 
 function toolCapabilities(name) {
   if (name === "brain_capture") return ["Agents: task:create"];
-  if (name === "brain_record_event") return ["Agents: task:manage_assigned; updates are restricted to the token-bound agent's assigned tasks"];
+  if (name === "brain_record_event") return ["Agents: task:manage_assigned or task:manage_all"];
+  if (name === "brain_update_goal") return ["Agents: goal:manage"];
+  if (name === "brain_update_plan") return ["Agents: goal:plan"];
+  if (name === "brain_assign_task" || name === "brain_assign_person_task") return ["Agents: task:manage_all"];
   if (name.startsWith("brain_agent_")) {
     return name === "brain_agent_complete_task"
-      ? ["Agents: task:manage_assigned", "Agents: task:finalize_assigned enables direct finalization; otherwise completion requests review"]
-      : ["Agents: task:manage_assigned"];
+      ? ["Agents: task:manage_assigned or task:manage_all", "Agents: task:finalize_assigned or task:finalize_all enables direct finalization; otherwise completion requests review"]
+      : ["Agents: task:manage_assigned or task:manage_all"];
   }
   return [];
 }
@@ -3207,6 +3353,10 @@ const AGENT_TASK_CHANGE_FIELDS = new Set([
   "projectId",
   "goal_id",
   "goalId",
+  "assignee_id",
+  "assigneeId",
+  "flexibility",
+  "tags",
 ]);
 
 function safeAgentTaskChanges(name, changes = {}) {
@@ -3236,7 +3386,8 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
   validateToolArgs(name, args);
   const boundAgentKey = actorAgentKey(actor);
   const requestedAgentKey = canonicalAgentKey(args.agent_key);
-  if (normalizeAccessRole(actor?.role) === "agent" && requestedAgentKey && boundAgentKey && requestedAgentKey !== boundAgentKey) {
+  const identityBoundAgentTool = name.startsWith("brain_agent_");
+  if (normalizeAccessRole(actor?.role) === "agent" && identityBoundAgentTool && requestedAgentKey && boundAgentKey && requestedAgentKey !== boundAgentKey) {
     throw new Error(`${name}: agent token is bound to ${boundAgentKey}`);
   }
   if (normalizeAccessRole(actor?.role) === "agent" && args.agent_key && requestedAgentKey) {
@@ -3246,9 +3397,22 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
   if (name === "brain_context") return repo.context(args.query || "", args.depth);
   if (name === "brain_search") return repo.searchTasks(args.query || "");
   if (name === "brain_get_project") return repo.getProject(args.project_id);
-  if (name === "brain_get_task") return repo.getTask(args.task_id);
-  if (name === "brain_get_timeline") return repo.getTimeline(args.task_id);
+  if (name === "brain_get_task") {
+    const result = await repo.getTask(args.task_id);
+    if (!result?.task) throw new Error(`brain_get_task: task "${args.task_id}" not found or inaccessible`);
+    return result;
+  }
+  if (name === "brain_get_timeline") {
+    const result = await repo.getTimeline(args.task_id);
+    if (!result) throw new Error(`brain_get_timeline: task "${args.task_id}" not found or inaccessible`);
+    return result;
+  }
   if (name === "brain_get_goals") return repo.getGoals(args.scope);
+  if (name === "brain_get_goal") {
+    const result = await repo.getGoal(args.goal_id);
+    if (!result) throw new Error(`brain_get_goal: goal "${args.goal_id}" not found or inaccessible`);
+    return result;
+  }
   if (name === "brain_update_goal") {
     const result = await repo.updateGoal(args.goal_id, args.changes || {}, args.note, "mcp", actor);
     if (!result) throw new Error(`brain_update_goal: goal "${args.goal_id}" not found`);
@@ -3339,7 +3503,7 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
     const artifacts = Array.isArray(args.artifacts) && args.artifacts.length
       ? `\n\nArtifacts:\n${args.artifacts.map((item) => `- ${item}`).join("\n")}`
       : "";
-    const canFinalize = canAgentUseCapability(actor, "task:finalize_assigned");
+    const canFinalize = canAgentUseCapability(actor, "task:finalize_all") || canAgentUseCapability(actor, "task:finalize_assigned");
     return repo.agentUpdateTask(args.task_id, boundAgentKey || args.agent_key, canFinalize ? {
       status: "done",
       changes: {
@@ -3682,13 +3846,13 @@ Answering questions:
 - For todos, what's due, today/tomorrow, overdue, blockers, meetings, or "what next", answer directly from CONTEXT.taskSummary, CONTEXT.todayTasks, CONTEXT.tomorrowTasks, and CONTEXT.tasks. Meetings are stored as tasks — search titles/descriptions for meeting-like terms. If CONTEXT.sourceStatus.tasksLoaded is false and no task arrays exist, say the task context is still loading rather than guessing.
 
 Proposing drafts (call a tool only when the user clearly wants to add/log/move something — one draft per distinct item):
-- create_task_draft — a NEW task. First check HINTS.possibleDuplicate and CONTEXT.tasks: if an active or completed task already covers it, do NOT create a draft; name the existing task (title, status, id) and suggest a note, reopen, or reschedule instead. Otherwise write a clear imperative title and a 1–3 sentence description (intent + definition of done). Set area "Work" for company stream/project work, else "Personal". Map streamId/projectId/goalId ONLY to ids present in CONTEXT, else null — never invent ids. Personal streams are valid: for gym/fitness/health/training tasks use the personal Health & Fitness stream id when present in CONTEXT.streams; for learning use Learning; for habits use Mindset & Habits. Infer priority, a due bucket (today/tomorrow/backlog) and effortMinutes when implied; set dueAt (ISO) only when a clock time is stated.
+- create_task_draft — a NEW task. First check HINTS.possibleDuplicate and CONTEXT.tasks: if an active or completed task already covers it, do NOT create a draft; name the existing task with its publicId (for example TS-150), title, and status, then suggest a note, reopen, or reschedule instead. Otherwise write a clear imperative title and a 1–3 sentence description (intent + definition of done). Set area "Work" for company stream/project work, else "Personal". Map streamId/projectId/goalId ONLY to ids present in CONTEXT, else null — never invent ids. Personal streams are valid: for gym/fitness/health/training tasks use the personal Health & Fitness stream id when present in CONTEXT.streams; for learning use Learning; for habits use Mindset & Habits. Infer priority, a due bucket (today/tomorrow/backlog) and effortMinutes when implied; set dueAt (ISO) only when a clock time is stated.
 - Assignment — when the user says assign/owner/person names like Arya, Kajal, Sanjeet, OpenClaw Main Agent, Finance Agent, or Engineering Agent, map assigneeId ONLY from CONTEXT.people. People may be humans or agents; agents have kind="agent", agentKey, status, and capabilities. Set assigneeName to the matched person/agent name. If the actor is a team member creating their own work and no other assignee is named, assign it to the actor when their name exists in CONTEXT.people. Leave assigneeId null for Sanjeet-owned/unassigned company work.
 - If a person, task, project, stream, or goal reference has multiple plausible matches, ask one concise clarification question instead of guessing or emitting a draft.
 - TripzOS issue reports — if the user says the app/Brain/goal submission/task update/install flow is broken, buggy, stuck, or confusing, create a Work task draft for the engineering/main OpenClaw agent to investigate. Prefer the Tech stream if present; use a TripzOS/Orbit project only if one exists in CONTEXT.projects, otherwise leave projectId null. Tag it with "tripzos-issue" and "agent-candidate". Include reproduction steps, expected behavior, actual behavior, affected screen, and the user's exact symptom when available. Use priority High for blocking create/update/login/Brain failures, otherwise Medium. Do not claim an agent has started; say you drafted an issue task for confirmation.
 - create_goal_draft — a NEW measurable outcome/goal. Use this when the owner says "goal", "target", "objective", "plan to", "I want to achieve", or asks to create a plan/roadmap. First check HINTS.possibleGoalDuplicate and CONTEXT.goals: if a similar goal already exists, do NOT create a duplicate; refer to the existing goal and suggest updating its plan or adding tasks. Map area, streamId, and projectId only from CONTEXT. For personal fitness goals use the Health & Fitness stream id when present. Use metric/currentValue/targetValue/targetDate when implied. Include planMd as concise markdown bullets/checkpoints when the owner asks for a plan or the goal needs one.
-- update_task_draft — change an EXISTING task. Use add_note, complete, block, skip, reschedule, or update_fields. taskId MUST be an exact id from CONTEXT; never invent or shorten ids. HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present. For priority/time/due/effort/title/details/assignee changes, use action="update_fields" and include only the concrete fields to change: priority, dueAt, effortMinutes, title, description, assigneeId, assigneeName. Use assigneeId only from CONTEXT.people; use null only when assigning back to Sanjeet/unassigned owner work.
-- update_goal_draft — change an EXISTING goal's measurable fields (title, metric, currentValue, targetValue, targetDate, tags). goalId MUST be an id from CONTEXT.goals; if CONTEXT.focusedReference.kind is "goal", use that goal by default.
+- update_task_draft — change an EXISTING task. Users may refer to publicId forms such as TS-150; resolve them from CONTEXT and keep the UUID in taskId for the saved draft. Use add_note, complete, block, skip, reschedule, or update_fields. Never invent or shorten ids. HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present. For priority/time/due/effort/title/details/assignee changes, use action="update_fields" and include only the concrete fields to change: priority, dueAt, effortMinutes, title, description, assigneeId, assigneeName. Use assigneeId only from CONTEXT.people; use null only when assigning back to Sanjeet/unassigned owner work.
+- update_goal_draft — change an EXISTING goal's measurable fields (title, metric, currentValue, targetValue, targetDate, tags). Users may refer to publicId forms such as GL-10; resolve them from CONTEXT and keep the UUID in goalId for the saved draft. If CONTEXT.focusedReference.kind is "goal", use that goal by default.
 - update_goal_plan_draft — replace an EXISTING goal's markdown plan after confirmation. Use when the owner asks to update, improve, rewrite, add phases/checkpoints, or make a plan for an existing goal. goalId MUST be from CONTEXT.goals or focusedReference.
 - delete_goal_draft — delete an EXISTING duplicate/junk goal after confirmation. Use only when the owner explicitly asks to delete/remove a goal. goalId MUST be from CONTEXT.goals or focusedReference. If tasks may be linked, mention they will be preserved but unlinked.
 - log_workout_draft — when the owner reports completed training with exercises/sets/reps (e.g. "bench 35x8,8,6, incline db 20x10"): parse each exercise into sets of weightKg × reps, infer muscleGroup, set category (Push/Pull/Legs/…) when clear. If they are planning a future workout instead, use create_task_draft under Health & Fitness.
@@ -3743,6 +3907,7 @@ function buildChatHints(message, context) {
   if (referenced?.id) {
     hints.referencedTask = {
       id: referenced.id,
+      publicId: referenced.publicId ?? null,
       title: referenced.title ?? null,
       status: referenced.status ?? null,
       dueAt: referenced.dueAt ?? null,
@@ -3754,6 +3919,7 @@ function buildChatHints(message, context) {
   if (goalDuplicate?.id) {
     hints.possibleGoalDuplicate = {
       id: goalDuplicate.id,
+      publicId: goalDuplicate.publicId ?? null,
       title: goalDuplicate.title ?? null,
       progress: goalDuplicate.progress ?? null,
       targetDate: goalDuplicate.targetDate ?? null,
@@ -4098,6 +4264,8 @@ function taskContextRow(row) {
   const task = sbRowToTask(row);
   return {
     id: task.id,
+    publicId: task.publicId,
+    url: task.url,
     title: task.title,
     description: task.description ? String(task.description).slice(0, 350) : null,
     status: task.status,
@@ -4217,6 +4385,8 @@ async function authoritativeBrainContext(clientContext = {}, messages = [], acto
       const health = goal.rollup_health || (goal.status === "completed" ? "completed" : progressMode === "task" && progress >= 100 && targetValue ? "ready" : blocked ? "blocked" : included.length ? "in_progress" : "empty");
       return {
         id: goal.id,
+        publicId: goal.public_id || null,
+        url: goal.public_id ? `${TRIPZOS_APP_URL}/goals/${goal.public_id}` : null,
         title: goal.title,
         area: goal.area?.kind === "personal" ? "Personal" : "Work",
         streamId: goal.stream_id || null,
@@ -4366,6 +4536,7 @@ function goalsById(context) {
   const map = new Map();
   for (const goal of goals) {
     if (goal?.id) map.set(goal.id, goal);
+    if (goal?.publicId) map.set(goal.publicId, goal);
   }
   return map;
 }
@@ -4383,9 +4554,10 @@ function normalizeGoalUpdateDrafts(drafts, context) {
   return (Array.isArray(drafts) ? drafts : [])
     .map((draft) => {
       if (!draft || typeof draft !== "object") return null;
-      const id = byId.has(draft.goalId) ? draft.goalId : focus?.id;
+      const matched = byId.get(draft.goalId);
+      const id = matched?.id || focus?.id;
       if (!id) return null;
-      const goal = byId.get(id) || focus;
+      const goal = matched || byId.get(id) || focus;
       return { ...draft, goalId: id, goalTitle: draft.goalTitle || goal?.title || "Selected goal" };
     })
     .filter(Boolean);
@@ -4397,9 +4569,10 @@ function normalizeGoalPlanDrafts(drafts, context) {
   return (Array.isArray(drafts) ? drafts : [])
     .map((draft) => {
       if (!draft || typeof draft !== "object") return null;
-      const id = byId.has(draft.goalId) ? draft.goalId : focus?.id;
+      const matched = byId.get(draft.goalId);
+      const id = matched?.id || focus?.id;
       if (!id || !draft.contentMd) return null;
-      const goal = byId.get(id) || focus;
+      const goal = matched || byId.get(id) || focus;
       return { ...draft, goalId: id, goalTitle: draft.goalTitle || goal?.title || "Selected goal" };
     })
     .filter(Boolean);
@@ -4411,9 +4584,10 @@ function normalizeGoalDeleteDrafts(drafts, context) {
   return (Array.isArray(drafts) ? drafts : [])
     .map((draft) => {
       if (!draft || typeof draft !== "object") return null;
-      const id = byId.has(draft.goalId) ? draft.goalId : focus?.id;
+      const matched = byId.get(draft.goalId);
+      const id = matched?.id || focus?.id;
       if (!id) return null;
-      const goal = byId.get(id) || focus;
+      const goal = matched || byId.get(id) || focus;
       return {
         ...draft,
         goalId: id,
@@ -4517,12 +4691,16 @@ function normalizeTaskUpdateDrafts(drafts, context, hints) {
   const byId = new Map();
   for (const task of tasks) {
     if (task?.id) byId.set(task.id, task);
+    if (task?.publicId) byId.set(task.publicId, task);
   }
   const referencedId = hints?.referencedTask?.id;
   return (Array.isArray(drafts) ? drafts : [])
     .map((draft) => {
       if (!draft || typeof draft !== "object") return null;
-      if (byId.has(draft.taskId)) return normalizeTaskAssignment(draft, context);
+      if (byId.has(draft.taskId)) {
+        const matched = byId.get(draft.taskId);
+        return normalizeTaskAssignment({ ...draft, taskId: matched.id, taskTitle: draft.taskTitle || matched.title }, context);
+      }
       if (referencedId && byId.has(referencedId)) {
         const referenced = byId.get(referencedId);
         return normalizeTaskAssignment({
@@ -4667,6 +4845,12 @@ function parseTargetTime(message) {
 
 function findReferencedTask(message, context) {
   const uniqueTasks = taskRowsFromContext(context);
+  const readableMatch = String(message || "").match(/\bT\s*S[\s_#-]*[1-9][0-9]*\b/i);
+  const readable = readableMatch ? normalizeReadableId(readableMatch[0], "task") : null;
+  if (readable) {
+    const exact = uniqueTasks.find((task) => task.publicId === readable.publicId);
+    if (exact) return { ...exact, score: Number.POSITIVE_INFINITY };
+  }
   const messageTokens = tokenizeForDuplicate(message);
   const normalizedMessage = normalizeForDuplicate(message);
   let best = null;
@@ -4942,9 +5126,15 @@ function findRecentDuplicate(message, context) {
 }
 
 function findGoalDuplicate(message, context) {
+  const goals = Array.isArray(context?.goals) ? context.goals : [];
+  const readableMatch = String(message || "").match(/\bG\s*L[\s_#-]*[1-9][0-9]*\b/i);
+  const readable = readableMatch ? normalizeReadableId(readableMatch[0], "goal") : null;
+  if (readable) {
+    const exact = goals.find((goal) => goal.publicId === readable.publicId);
+    if (exact) return { ...exact, score: Number.POSITIVE_INFINITY };
+  }
   const messageTokens = tokenizeForDuplicate(message);
   if (messageTokens.size < 2) return null;
-  const goals = Array.isArray(context?.goals) ? context.goals : [];
   const normalizedMessage = normalizeForDuplicate(message);
   let best = null;
 
@@ -5121,7 +5311,18 @@ const server = createServer(async (req, res) => {
       throw error;
     }
     if (req.method === "GET" && url.pathname === "/api/tasks") return send(res, 200, { tasks: await repo.listTasks() });
-    if (req.method === "POST" && url.pathname === "/api/tasks") return send(res, 201, { task: await repo.createTask(await json(req), "external_api", requestActor) });
+    if (req.method === "POST" && url.pathname === "/api/tasks") {
+      ensureToolAccess("brain_capture", requestActor);
+      const body = await json(req);
+      const task = await repo.createTask(body, "external_api", requestActor);
+      if (normalizeAccessRole(requestActor?.role) === "agent" && task?.id) {
+        const boundAgentKey = actorAgentKey(requestActor);
+        if (!boundAgentKey) throw new Error("Task creation requires a token-bound agent identity");
+        const assigned = await repo.assignTaskToAgent(task.id, boundAgentKey, "Agent-created task assigned to its authenticated creator.", "external_api", requestActor);
+        return send(res, 201, { task: assigned?.task || task });
+      }
+      return send(res, 201, { task });
+    }
     if (req.method === "POST" && url.pathname === "/api/brain/context") {
       const body = await json(req);
       return send(res, 200, await repo.context(body.query || "", body.depth));
@@ -5207,18 +5408,41 @@ const server = createServer(async (req, res) => {
       return result ? send(res, 200, result) : send(res, 404, { error: "Workspace proposal not found" });
     }
     if (req.method === "POST" && url.pathname === "/api/proposals") return send(res, 201, { proposal: await repo.createProposal(await json(req)) });
+    const goalMatch = url.pathname.match(/^\/api\/goals\/([^/]+)$/);
+    if (req.method === "GET" && goalMatch) {
+      const result = await repo.getGoal(decodeURIComponent(goalMatch[1]));
+      return result ? send(res, 200, result) : send(res, 404, { error: "Goal not found or inaccessible" });
+    }
+    if (req.method === "PATCH" && goalMatch) {
+      ensureToolAccess("brain_update_goal", requestActor);
+      const body = await json(req);
+      const goal = await repo.updateGoal(decodeURIComponent(goalMatch[1]), body.changes || body, body.note, "external_api", requestActor);
+      return goal ? send(res, 200, { goal }) : send(res, 404, { error: "Goal not found or inaccessible" });
+    }
     const taskMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)$/);
     if (req.method === "GET" && taskMatch) {
-      const { task, events } = await repo.getTask(taskMatch[1]);
+      const { task, events } = await repo.getTask(decodeURIComponent(taskMatch[1]));
       return task ? send(res, 200, { task, events }) : send(res, 404, { error: "Task not found" });
     }
     if (req.method === "PATCH" && taskMatch) {
+      ensureToolAccess("brain_record_event", requestActor);
       const body = await json(req);
-      const task = await repo.updateTask(taskMatch[1], body, body.note, "external_api", requestActor);
+      const reference = decodeURIComponent(taskMatch[1]);
+      const { note, status, changes, ...flatChanges } = body;
+      const task = normalizeAccessRole(requestActor?.role) === "agent"
+        ? await repo.agentUpdateTask(reference, actorAgentKey(requestActor), {
+            status: safeAgentProgressStatus("PATCH /api/tasks/:id", status),
+            changes: safeAgentTaskChanges("PATCH /api/tasks/:id", changes || flatChanges),
+            eventType: "agent_progress",
+            note: note || "Agent updated task through the external API.",
+            agentStatus: status === "blocked" ? "blocked" : "working",
+          }, "external_api", requestActor)
+        : await repo.updateTask(reference, changes || flatChanges, note, "external_api", requestActor);
       return task ? send(res, 200, { task }) : send(res, 404, { error: "Task not found" });
     }
     if (req.method === "DELETE" && taskMatch) {
-      const result = await repo.deleteTask(taskMatch[1]);
+      ensureToolAccess("brain_delete_task", requestActor);
+      const result = await repo.deleteTask(decodeURIComponent(taskMatch[1]));
       return result ? send(res, 200, result) : send(res, 404, { error: "Task not found" });
     }
     const proposalMatch = url.pathname.match(/^\/api\/proposals\/([^/]+)\/decision$/);

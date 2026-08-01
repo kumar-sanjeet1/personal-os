@@ -48,6 +48,7 @@ import { brainConfigured, fetchReschedule } from "@/lib/brain";
 import { useBrainContext } from "@/features/assistant/useBrainContext";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { TaskActionForm } from "@/components/shared/TaskActionForm";
+import { EntityShareActions } from "@/components/shared/EntityShareActions";
 import { isOwnerLike } from "@/lib/team";
 
 const ACTIONS: { action: TaskAction; label: string; icon: LucideIcon }[] = [
@@ -578,7 +579,7 @@ export function TaskDetailSheet() {
           <>
             <div className="border-b px-5 py-4">
               <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                {task.area}
+                {task.publicId} · {task.area}
               </div>
               <h2 className="text-base font-semibold text-foreground">{task.title}</h2>
             </div>
@@ -598,7 +599,7 @@ export function TaskDetailSheet() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                    {task.area}
+                    {task.publicId} · {task.area}
                     {task.stream ? ` · ${task.stream}` : ""}
                   </div>
                   <h2 className="text-lg font-semibold tracking-tight text-foreground">
@@ -611,6 +612,7 @@ export function TaskDetailSheet() {
 
             <ScrollArea className="min-h-0 flex-1">
               <div className="space-y-4 px-5 py-4">
+                <EntityShareActions publicId={task.publicId} title={task.title} path={`/tasks/${task.publicId}`} />
                 <div className="grid grid-cols-2 gap-2">
                   {task.project && <MetaRow icon={Layers} label="Project" value={task.project} />}
                   <MetaRow icon={Flag} label="Priority" value={task.priority} />
@@ -663,7 +665,7 @@ export function TaskDetailSheet() {
                 <TaskFieldEditor task={task} canFinalize={canApproveReview} />
 
                 {task.goal && (
-                  <Link to={task.goalId ? `/goals/${task.goalId}` : "#"} className="flex items-center gap-2 rounded-xl border border-primary/20 bg-blue-50/60 px-3 py-2.5 transition-colors hover:border-primary/40">
+                  <Link to={task.goalPublicId ? `/goals/${task.goalPublicId}` : task.goalId ? `/goals/${task.goalId}` : "#"} className="flex items-center gap-2 rounded-xl border border-primary/20 bg-blue-50/60 px-3 py-2.5 transition-colors hover:border-primary/40">
                     <Target className="h-4 w-4 text-orbit-primary" aria-hidden />
                     <div>
                       <div className="text-[10px] font-semibold uppercase tracking-wider text-orbit-primary">

@@ -35,6 +35,7 @@ const ReviewsPage = lazy(() =>
   import("@/features/reviews/ReviewsPage").then((m) => ({ default: m.ReviewsPage })),
 );
 const BrainPage = lazy(() => import("@/features/brain/BrainPage").then((m) => ({ default: m.BrainPage })));
+const TaskDeepLink = lazy(() => import("@/features/tasks/TaskDeepLink").then((m) => ({ default: m.TaskDeepLink })));
 const WorkspacePage = lazy(() =>
   import("@/features/workspace/WorkspacePage").then((m) => ({ default: m.WorkspacePage })),
 );
@@ -70,6 +71,7 @@ export const router = createBrowserRouter([
       { path: "personal/:streamId/:projectId", element: lazyPage(<OwnerOnlyRoute><ProjectDetail area="personal" /></OwnerOnlyRoute>) },
       { path: "goals", element: lazyPage(<GoalsPage />) },
       { path: "goals/:goalId", element: lazyPage(<GoalDetail />) },
+      { path: "tasks/:taskRef", element: lazyPage(<TaskDeepLink />) },
       { path: "backlog", element: lazyPage(<BacklogPage />) },
       { path: "completed", element: lazyPage(<CompletedPage />) },
       { path: "people", element: lazyPage(<PeoplePage />) },

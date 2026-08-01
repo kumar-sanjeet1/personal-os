@@ -62,6 +62,8 @@ export function useBrainContext(): BrainContext {
         : [];
       const toTaskContext = (task: Task) => ({
         id: task.id,
+        publicId: task.publicId,
+        url: `${window.location.origin}/tasks/${task.publicId}`,
         title: task.title,
         description: task.description ?? null,
         status: task.status,
@@ -119,6 +121,8 @@ export function useBrainContext(): BrainContext {
         projects: (projects.data ?? []).map((p) => ({ id: p.id, name: p.name, streamId: p.streamId })),
         goals: (goals.data ?? []).map((g) => ({
           id: g.id,
+          publicId: g.publicId,
+          url: `${window.location.origin}/goals/${g.publicId}`,
           title: g.title,
           area: String(g.area),
           streamId: g.streamId,
@@ -152,6 +156,8 @@ export function useBrainContext(): BrainContext {
         focusedTasks: focusedTasks.slice(0, 60).map(toTaskContext),
         focusedGoals: focusedGoals.slice(0, 30).map((g) => ({
           id: g.id,
+          publicId: g.publicId,
+          url: `${window.location.origin}/goals/${g.publicId}`,
           title: g.title,
           area: String(g.area),
           streamId: g.streamId,

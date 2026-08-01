@@ -14,6 +14,63 @@ export function editDistance(left, right) {
   return row[b.length];
 }
 
+const NUMBER_WORD_VALUES = Object.freeze({
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
+  ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16,
+  seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50,
+  sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+});
+
+function spokenNumberValue(phrase) {
+  const words = String(phrase || "").toLowerCase().split(/[\s-]+/).filter(Boolean);
+  if (!words.length) return null;
+  if (words.every((word) => /^\d+$/.test(word))) return Number(words.join(""));
+  if (words.some((word) => !(word in NUMBER_WORD_VALUES) && word !== "hundred" && word !== "thousand" && word !== "and")) return null;
+
+  const meaningful = words.filter((word) => word !== "and");
+  // STT commonly renders 150 as "one fifty" and 356 as "three fifty six".
+  if (meaningful.length >= 2 && NUMBER_WORD_VALUES[meaningful[0]] >= 1 && NUMBER_WORD_VALUES[meaningful[0]] <= 9 && !meaningful.includes("hundred") && !meaningful.includes("thousand")) {
+    let tail = 0;
+    for (const word of meaningful.slice(1)) tail += NUMBER_WORD_VALUES[word];
+    if (tail >= 10 && tail <= 99) return NUMBER_WORD_VALUES[meaningful[0]] * 100 + tail;
+  }
+
+  let total = 0;
+  let current = 0;
+  for (const word of meaningful) {
+    if (word === "hundred") current = Math.max(1, current) * 100;
+    else if (word === "thousand") {
+      total += Math.max(1, current) * 1000;
+      current = 0;
+    } else current += NUMBER_WORD_VALUES[word];
+  }
+  const value = total + current;
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+export function normalizeReadableId(value, expectedKind = null) {
+  const compact = String(value || "").trim().toUpperCase().replace(/[\s_#]+/g, "").replace(/^([A-Z]{1,2})-?/, "$1-");
+  const match = compact.match(/^(TS|GL)-([1-9][0-9]*)$/);
+  if (!match) return null;
+  const kind = match[1] === "TS" ? "task" : "goal";
+  if (expectedKind && kind !== expectedKind) return null;
+  return { kind, publicId: `${match[1]}-${Number(match[2])}`, number: Number(match[2]) };
+}
+
+export function normalizeSpokenReadableIds(input) {
+  const numberWord = "zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|and";
+  const pattern = new RegExp(`\\b(t(?:ee)?[\\s.-]*s|g(?:ee)?[\\s.-]*l)\\s*[-#:]?\\s*(\\d+|(?:${numberWord})(?:[\\s-]+(?:${numberWord})){0,5})`, "gi");
+  const corrections = [];
+  const normalizedTranscript = String(input || "").replace(pattern, (matched, prefix, numberPhrase) => {
+    const number = /^\d+$/.test(numberPhrase) ? Number(numberPhrase) : spokenNumberValue(numberPhrase);
+    if (!Number.isSafeInteger(number) || number < 1) return matched;
+    const publicId = /^t/i.test(prefix) ? `TS-${number}` : `GL-${number}`;
+    corrections.push({ from: matched, to: publicId, entityType: /^t/i.test(prefix) ? "task" : "goal", entityId: null, confidence: 0.99 });
+    return publicId;
+  });
+  return { normalizedTranscript, corrections };
+}
+
 export function normalizeVoiceTranscript(rawTranscript, terms = []) {
   let normalizedTranscript = String(rawTranscript || "").trim();
   const corrections = [];
@@ -59,7 +116,8 @@ export function normalizeVoiceTranscript(rawTranscript, terms = []) {
     words[index] = original.replace(clean, canonical);
     corrections.push({ from: clean, to: canonical, entityType: match.termType || "workspace", entityId: match.entityId || null, confidence: 0.92 });
   }
-  return { normalizedTranscript: words.join(" "), corrections };
+  const readableIds = normalizeSpokenReadableIds(words.join(" "));
+  return { normalizedTranscript: readableIds.normalizedTranscript, corrections: [...corrections, ...readableIds.corrections] };
 }
 
 export function computeGoalRollup(tasks, targetValue = null) {
@@ -83,10 +141,8 @@ export function computeGoalRollup(tasks, targetValue = null) {
 }
 
 export function canAgentUseCapability(actor, capability) {
-  const key = String(actor?.agent_key || actor?.name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   const capabilities = new Set(Array.isArray(actor?.capabilities) ? actor.capabilities : []);
-  const claudeEngineer = key === "claude-engineer" || key === "engineering-agent";
-  return capabilities.has(capability) || (claudeEngineer && ["task:create", "task:manage_assigned", "task:finalize_assigned"].includes(capability));
+  return capabilities.has(capability);
 }
 
 function contextTokens(value) {
@@ -95,9 +151,12 @@ function contextTokens(value) {
 
 export function rankContextTasks(tasks, { message = "", focus = null, actorPersonId = null, nowMs = Date.now() } = {}) {
   const messageTokens = contextTokens(message);
+  const readableMatch = String(message || "").match(/\bT\s*S[\s_#-]*[1-9][0-9]*\b/i);
+  const referencedPublicId = readableMatch ? normalizeReadableId(readableMatch[0], "task")?.publicId : null;
   const score = (task) => {
     const taskTokens = contextTokens(`${task.title || ""} ${task.description || ""} ${task.stream || ""} ${task.project || ""} ${task.goal || ""}`);
     let value = [...taskTokens].filter((token) => messageTokens.has(token)).length * 8;
+    if (referencedPublicId && task.publicId === referencedPublicId) value += 200;
     if (focus?.kind === "task" && task.id === focus.id) value += 100;
     if (focus?.kind === "stream" && task.streamId === focus.id) value += 50;
     if (focus?.kind === "project" && task.projectId === focus.id) value += 60;

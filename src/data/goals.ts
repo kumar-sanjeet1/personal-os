@@ -1,5 +1,5 @@
 import { supabase } from "@/lib/supabase";
-import type { Goal } from "@/types/domain";
+import type { Goal, GoalEvent } from "@/types/domain";
 import { dbGoalToUi, type GoalRowJoined } from "@/data/mapper";
 import { DEMO, demoFetchGoals } from "@/data/demo";
 import type { GoalCapturePayload } from "@/types/forms";
@@ -7,21 +7,47 @@ import type { Database } from "@/types/database";
 
 const GOAL_SELECT = `*, area:areas ( id, name, kind )` as const;
 
-export async function fetchGoals(filter?: { streamId?: string; projectId?: string }): Promise<Goal[]> {
+export async function fetchGoals(filter?: { streamId?: string; projectId?: string; ownerId?: string | null }): Promise<Goal[]> {
   if (DEMO) return demoFetchGoals();
   // The rollup view is additive. Fall back to legacy rows until the migration is deployed.
   let q = (supabase as any).from("goals_with_rollup").select(GOAL_SELECT).order("target_date", { ascending: true, nullsFirst: false });
   if (filter?.streamId) q = q.eq("stream_id", filter.streamId);
   if (filter?.projectId) q = q.eq("project_id", filter.projectId);
+  if (filter?.ownerId) q = q.eq("owner_id", filter.ownerId);
   const rollupResult = await q;
   if (!rollupResult.error) return (rollupResult.data as GoalRowJoined[]).map(dbGoalToUi);
 
   let legacy = supabase.from("goals").select(GOAL_SELECT).order("target_date", { ascending: true, nullsFirst: false });
   if (filter?.streamId) legacy = legacy.eq("stream_id", filter.streamId);
   if (filter?.projectId) legacy = legacy.eq("project_id", filter.projectId);
+  if (filter?.ownerId) legacy = legacy.eq("owner_id", filter.ownerId);
   const { data, error } = await legacy;
   if (error) throw new Error(`Failed to load goals: ${error.message}`);
   return (data as GoalRowJoined[]).map(dbGoalToUi);
+}
+
+export async function fetchGoalEvents(goalId: string): Promise<GoalEvent[]> {
+  if (DEMO) return [];
+  const { data, error } = await supabase
+    .from("goal_events")
+    .select("*")
+    .eq("goal_id", goalId)
+    .order("created_at", { ascending: false });
+  if (error) throw new Error(`Failed to load goal timeline: ${error.message}`);
+  return data.map((event) => ({
+    id: event.id,
+    goalId: event.goal_id,
+    entityPublicId: event.entity_public_id,
+    eventType: event.event_type,
+    note: event.note,
+    actorUserId: event.actor_user_id,
+    actorAgentKey: event.actor_agent_key,
+    actorName: event.actor_name,
+    actorRole: event.actor_role,
+    actorSource: event.actor_source,
+    source: event.source,
+    createdAt: event.created_at,
+  }));
 }
 
 async function resolveGoalAreaId(ownerId: string, payload: GoalCapturePayload): Promise<string> {
@@ -59,6 +85,7 @@ export async function createGoal(ownerId: string, payload: GoalCapturePayload): 
   if (DEMO) {
     const goal: Goal = {
       id: `demo-goal-${Date.now()}`,
+      publicId: `GL-${Date.now()}`,
       title: payload.title.trim(),
       area: payload.area,
       metric: payload.metric ?? null,

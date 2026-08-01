@@ -105,7 +105,7 @@ export function uiPriorityToDb(p: TaskPriority): string {
 
 // --- joined-row shapes (TASK_SELECT etc. embed these) ------------------------
 type NamedRef = { id: string; name: string } | null;
-type TitledRef = { id: string; title: string } | null;
+type TitledRef = { id: string; public_id?: string | null; title: string } | null;
 
 export type TaskRowJoined = TaskRow & {
   stream?: ({ id: string; name: string; area?: { kind: string } | null }) | null;
@@ -131,6 +131,7 @@ export type GoalRowJoined = GoalRow & {
 export function dbTaskToUi(row: TaskRowJoined): Task {
   return {
     id: row.id,
+    publicId: row.public_id,
     title: row.title,
     description: row.description ?? null,
     // Area is the task's stream's area kind. A Personal task may live under a
@@ -159,6 +160,7 @@ export function dbTaskToUi(row: TaskRowJoined): Task {
     streamId: row.stream_id,
     projectId: row.project_id,
     goalId: row.goal_id,
+    goalPublicId: row.goal?.public_id ?? null,
     assigneeId: row.assignee_id,
     reviewRequestedAction:
       row.review_requested_action === "complete" || row.review_requested_action === "skip"
@@ -184,6 +186,7 @@ export function dbGoalToUi(row: GoalRowJoined): Goal {
     row.area?.kind === "work" ? "Work" : row.area?.kind === "personal" ? "Personal" : (row.area?.name ?? "");
   return {
     id: row.id,
+    publicId: row.public_id,
     title: row.title,
     area: areaLabel,
     metric: row.metric,
@@ -498,6 +501,7 @@ export function dbEventToUi(row: TaskEventRow): TaskEvent {
   return {
     id: row.id,
     taskId: row.task_id,
+    entityPublicId: row.entity_public_id,
     eventType: row.event_type,
     note: row.note,
     source: row.source,

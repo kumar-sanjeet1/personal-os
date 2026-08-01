@@ -17,7 +17,7 @@ const TABLE_KEYS: Record<string, QueryKey[]> = {
   tasks: [["tasks"], ["goals"], ["projects"]],
   task_events: [["tasks"]],
   goals: [["goals"]],
-  goal_events: [["goals"]],
+  goal_events: [["goals"], ["goal_events"]],
   team_members: [["orbit_session"], ["tasks"]],
   workspace_vocabulary: [["brain_context"]],
   projects: [["projects"]],

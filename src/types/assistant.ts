@@ -218,6 +218,8 @@ export type BrainContext = {
   projects: { id: string; name: string; streamId: string | null }[];
   goals: {
     id: string;
+    publicId: string;
+    url?: string;
     title: string;
     area: string;
     streamId?: string | null;
@@ -250,6 +252,8 @@ export type BrainContext = {
   recentWorkouts: { exercise: string; muscleGroup: string | null; lastDate: string | null }[];
   recentTasks: {
     id: string;
+    publicId: string;
+    url?: string;
     title: string;
     description?: string | null;
     status: string;

@@ -34,6 +34,7 @@ export type AuditActor = {
 
 export type Task = {
   id: string;
+  publicId: string;
   title: string;
   description?: string | null;
   area: TaskArea;
@@ -59,6 +60,7 @@ export type Task = {
   streamId?: string | null;
   projectId?: string | null;
   goalId?: string | null;
+  goalPublicId?: string | null;
   assigneeId?: string | null;
   reviewRequestedAction?: "complete" | "skip" | null;
   reviewNote?: string | null;
@@ -285,6 +287,7 @@ export type ChatMessage = {
 export type TaskEvent = {
   id: string;
   taskId: string;
+  entityPublicId?: string | null;
   eventType: string;
   note: string | null;
   source: string;
@@ -316,6 +319,7 @@ export type Project = {
 
 export type Goal = {
   id: string;
+  publicId: string;
   title: string;
   area: TaskArea | string;
   metric: string | null;
@@ -339,6 +343,21 @@ export type Goal = {
   };
   streamId: string | null;
   projectId: string | null;
+};
+
+export type GoalEvent = {
+  id: string;
+  goalId: string;
+  entityPublicId: string | null;
+  eventType: string;
+  note: string | null;
+  actorUserId: string | null;
+  actorAgentKey: string | null;
+  actorName: string | null;
+  actorRole: string | null;
+  actorSource: string | null;
+  source: string;
+  createdAt: string;
 };
 
 export type Habit = {

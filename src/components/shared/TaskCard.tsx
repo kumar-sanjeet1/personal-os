@@ -46,6 +46,9 @@ export function TaskCard({ task }: { task: Task }) {
       </span>
 
       <div className="min-w-0 flex-1">
+        <span className="mb-0.5 block font-mono text-[10px] font-semibold tracking-wide text-muted-foreground">
+          {task.publicId}
+        </span>
         <p
           className={cn(
             "truncate text-sm font-medium text-foreground",

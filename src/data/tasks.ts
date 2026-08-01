@@ -19,13 +19,14 @@ import {
   demoCreateTask,
 } from "@/data/demo";
 import { eventActorInsert } from "@/lib/actor";
+import { isUuid, normalizeReadableId } from "@/lib/readableIds";
 
 /** Embed related names so the UI can render without extra round-trips. */
 const TASK_SELECT = `
   *,
   stream:streams ( id, name, area:areas ( kind ) ),
   project:projects ( id, name ),
-  goal:goals ( id, title ),
+  goal:goals ( id, public_id, title ),
   assignee:people!tasks_assignee_id_fkey ( id, name )
 ` as const;
 
@@ -141,6 +142,21 @@ export async function fetchTasks(filters: TaskFilters = {}): Promise<Task[]> {
 export async function fetchTaskById(id: string): Promise<Task | null> {
   if (DEMO) return demoFetchTaskById(id);
   const { data, error } = await supabase.from("tasks").select(TASK_SELECT).eq("id", id).maybeSingle();
+  if (error) throw new Error(`Failed to load task: ${error.message}`);
+  return data ? dbTaskToUi(data as TaskRowJoined) : null;
+}
+
+export async function fetchTaskByReference(reference: string, ownerId?: string | null): Promise<Task | null> {
+  if (DEMO) {
+    const tasks = await demoFetchTasks();
+    return tasks.find((task) => task.id === reference || task.publicId === normalizeReadableId(reference, "task")) ?? null;
+  }
+  if (isUuid(reference)) return fetchTaskById(reference);
+  const publicId = normalizeReadableId(reference, "task");
+  if (!publicId) return null;
+  let query = supabase.from("tasks").select(TASK_SELECT).eq("public_id", publicId);
+  if (ownerId) query = query.eq("owner_id", ownerId);
+  const { data, error } = await query.maybeSingle();
   if (error) throw new Error(`Failed to load task: ${error.message}`);
   return data ? dbTaskToUi(data as TaskRowJoined) : null;
 }
