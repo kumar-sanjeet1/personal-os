@@ -23,9 +23,13 @@ export function useKeyboardInset(): number {
     update();
     vv.addEventListener("resize", update);
     vv.addEventListener("scroll", update);
+    window.addEventListener("orientationchange", update);
+    window.addEventListener("pageshow", update);
     return () => {
       vv.removeEventListener("resize", update);
       vv.removeEventListener("scroll", update);
+      window.removeEventListener("orientationchange", update);
+      window.removeEventListener("pageshow", update);
     };
   }, []);
 

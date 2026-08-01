@@ -322,6 +322,7 @@ export function updateTaskFields(
     projectId?: string | null;
     streamId?: string | null;
     goalId?: string | null;
+    contributesToGoal?: boolean;
   },
   note?: string,
   actor?: TaskEventPayload["actor"],
@@ -337,6 +338,7 @@ export function updateTaskFields(
   if (changes.projectId !== undefined) patch.project_id = changes.projectId;
   if (changes.streamId !== undefined) patch.stream_id = changes.streamId;
   if (changes.goalId !== undefined) patch.goal_id = changes.goalId;
+  if (changes.contributesToGoal !== undefined) patch.contributes_to_goal = changes.contributesToGoal;
   return mutateTask(id, patch, { eventType: "updated", note, after: patch as Record<string, unknown>, source: "pwa_chat", actor });
 }
 

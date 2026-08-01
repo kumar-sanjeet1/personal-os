@@ -18,8 +18,8 @@ export function isTaskAssignedToName(task: Task, displayName: string): boolean {
 
 export function visibleTasksForActor<T extends Task>(
   tasks: T[],
-  actor: { displayName: string; role?: string | null; isWorkspaceOwner?: boolean },
+  actor: { displayName: string; role?: string | null; isWorkspaceOwner?: boolean; taskScope?: "assigned" | "all" },
 ): T[] {
-  if (isOwnerLike(actor.role, actor.isWorkspaceOwner)) return tasks;
+  if (actor.taskScope === "all" || isOwnerLike(actor.role, actor.isWorkspaceOwner)) return tasks;
   return tasks.filter((task) => isTaskAssignedToName(task, actor.displayName));
 }

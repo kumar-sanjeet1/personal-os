@@ -35,11 +35,11 @@ function ShellInner() {
   useRealtimeSync();
 
   return (
-    <div className="min-h-svh bg-background">
+    <div className="min-h-svh overflow-x-clip bg-background">
       <Sidebar />
       <div className="flex min-h-svh flex-col lg:ml-[220px]">
         <TopBar />
-        <main className="mx-auto w-full max-w-3xl flex-1 px-4 pb-[88px] pt-4 lg:px-6 lg:pb-10">
+        <main className="mx-auto min-w-0 w-full max-w-3xl flex-1 px-3 pb-[88px] pt-4 sm:px-4 lg:px-6 lg:pb-10">
           <Outlet />
         </main>
       </div>

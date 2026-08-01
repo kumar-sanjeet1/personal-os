@@ -18,7 +18,8 @@
     "openclaw:setup-agents": "bash scripts/openclaw/setup-agents.sh",
     "openclaw:create-token": "bash scripts/openclaw/create-access-token.sh",
     "openclaw:verify": "bash scripts/openclaw/verify-brain.sh",
-    "openclaw:update": "bash scripts/openclaw/update.sh"
+    "openclaw:update": "bash scripts/openclaw/update.sh",
+    "test:hardening": "node --test server/hardening.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.81",

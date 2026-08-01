@@ -6,6 +6,16 @@ import { createUIMessageStream, pipeUIMessageStreamToResponse, streamText, tool,
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createClient } from "@supabase/supabase-js";
+import {
+  buildConversationDigest,
+  canAgentUseCapability,
+  mergeConversationTurns,
+  normalizeVoiceTranscript,
+  rankContextTasks,
+  requestCredentialKind,
+  resolveConversationScope,
+  resolveUniqueEntity,
+} from "./hardening.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -24,6 +34,7 @@ const SARVAM_TTS_LANGUAGE_CODE = process.env.SARVAM_TTS_LANGUAGE_CODE || "en-IN"
 const SARVAM_TTS_SPEAKER = process.env.SARVAM_TTS_SPEAKER || "shubh";
 const now = () => new Date().toISOString();
 const OPENCLAW_CLI = process.env.OPENCLAW_CLI || "openclaw";
+const OPENCLAW_CHAT_TIMEOUT_MS = Number(process.env.OPENCLAW_CHAT_TIMEOUT_MS || 55_000);
 const OPENCLAW_AGENT_TIMEOUT_MS = Number(process.env.OPENCLAW_AGENT_TIMEOUT_MS || 600_000);
 const OPENCLAW_AGENT_MAP = parseAgentMap(process.env.OPENCLAW_AGENT_MAP || "");
 
@@ -56,6 +67,7 @@ function parseAccessTokens(raw, legacyToken = "") {
           token: String(entry.token),
           user_id: entry.user_id || entry.userId || null,
           agent_key: entry.agent_key || entry.agentKey || null,
+          capabilities: Array.isArray(entry.capabilities) ? entry.capabilities.map(String) : [],
         });
       }
       return tokens;
@@ -65,7 +77,7 @@ function parseAccessTokens(raw, legacyToken = "") {
   }
 
   for (const part of source.split(",")) {
-    const [name, role, token, userId, agentKey] = part.split(":").map((value) => value?.trim());
+    const [name, role, token, userId, agentKey, capabilityList] = part.split(":").map((value) => value?.trim());
     if (!name || !token) continue;
     tokens.push({
       name,
@@ -73,6 +85,7 @@ function parseAccessTokens(raw, legacyToken = "") {
       token,
       user_id: userId || null,
       agent_key: agentKey || null,
+      capabilities: capabilityList ? capabilityList.split("+").filter(Boolean) : [],
     });
   }
   return tokens;
@@ -477,6 +490,8 @@ function memoryRepo() {
     async agentUpdateTask(taskId, agentKey, input, source) {
       const agent = (store.people ?? []).find((p) => p.kind === "agent" && p.agent_key === agentKey);
       if (!agent) throw new Error(`Agent not found: ${agentKey}`);
+      const existing = store.tasks.find((task) => task.id === taskId);
+      if (!existing || existing.assignee_id !== agent.id) throw new Error("Agents may only manage tasks assigned to themselves.");
       const task = updateTask(taskId, { ...(input?.changes || {}), status: input?.status, event_type: input?.eventType || "agent_progress", note: input?.note || input?.summary }, source);
       return { agent, task };
     },
@@ -1429,6 +1444,9 @@ function supabaseRepo() {
   async function agentUpdateTask(taskId, agentKey, input = {}, source, actor = null) {
     const agent = await resolveAgent(agentKey);
     const ownerId = await getOwnerId();
+    const assigned = await supabase.from("tasks").select("id,assignee_id").eq("id", taskId).eq("owner_id", ownerId).maybeSingle();
+    if (assigned.error) throw new Error(assigned.error.message);
+    if (!assigned.data || assigned.data.assignee_id !== agent.id) throw new Error("Agents may only manage tasks assigned to themselves.");
     const statusUpdate = await supabase
       .from("people")
       .update({ status: input.agentStatus || "working", last_seen_at: new Date().toISOString() })
@@ -2100,7 +2118,7 @@ function send(res, status, body) {
     "content-type": "application/json; charset=utf-8",
     "access-control-allow-origin": responseOrigin(res),
     "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,mcp-protocol-version",
+    "access-control-allow-headers": "content-type,authorization,mcp-protocol-version,x-tripzos-session",
     vary: "Origin",
   });
   res.end(JSON.stringify(body, null, 2));
@@ -2110,7 +2128,7 @@ function sendEmpty(res, status) {
   res.writeHead(status, {
     "access-control-allow-origin": responseOrigin(res),
     "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,mcp-protocol-version",
+    "access-control-allow-headers": "content-type,authorization,mcp-protocol-version,x-tripzos-session",
     vary: "Origin",
   });
   res.end();
@@ -2130,7 +2148,7 @@ function corsHeaders(res) {
   return {
     "access-control-allow-origin": responseOrigin(res),
     "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
-    "access-control-allow-headers": "content-type,authorization,mcp-protocol-version",
+    "access-control-allow-headers": "content-type,authorization,mcp-protocol-version,x-tripzos-session",
     vary: "Origin",
   };
 }
@@ -2204,7 +2222,40 @@ async function sarvamRequest(path, init) {
   return response;
 }
 
-async function handleVoiceTranscription(req) {
+async function voiceVocabulary(actor) {
+  const builtIns = [
+    { canonicalText: "Arya", aliases: ["area", "aarya"], termType: "person" },
+    { canonicalText: "Kajal", aliases: ["kaajal", "casual"], termType: "person" },
+    { canonicalText: "Sanjeet", aliases: ["sanjit", "sanjeeth"], termType: "person" },
+    { canonicalText: "TripzOS", aliases: ["trips os", "trip os", "tripz os"], termType: "brand" },
+    { canonicalText: "TripzSearch", aliases: ["trips search", "trip search"], termType: "brand" },
+    { canonicalText: "Claude Engineer", aliases: ["cloud engineer", "claud engineer"], termType: "agent" },
+    { canonicalText: "OpenClaw", aliases: ["open claw"], termType: "agent" },
+  ];
+  if (!supabase) return builtIns;
+  const ownerId = actor?.workspace_owner_id || await getOwnerId();
+  const [vocabularyResult, peopleResult] = await Promise.all([
+    supabase.from("workspace_vocabulary").select("canonical_text,aliases,term_type,entity_id").eq("owner_id", ownerId).eq("active", true),
+    supabase.from("people").select("id,name,kind").eq("owner_id", ownerId),
+  ]);
+  const stored = vocabularyResult.error ? [] : (vocabularyResult.data || []).map((term) => ({
+    canonicalText: term.canonical_text,
+    aliases: term.aliases || [],
+    termType: term.term_type,
+    entityId: term.entity_id,
+  }));
+  const entities = peopleResult.error ? [] : (peopleResult.data || []).map((person) => ({
+    canonicalText: person.name,
+    aliases: [],
+    termType: person.kind === "agent" ? "agent" : "person",
+    entityId: person.id,
+  }));
+  const merged = new Map();
+  for (const term of [...builtIns, ...entities, ...stored]) merged.set(term.canonicalText.toLowerCase(), { ...(merged.get(term.canonicalText.toLowerCase()) || {}), ...term });
+  return [...merged.values()];
+}
+
+async function handleVoiceTranscription(req, actor = null) {
   const contentType = String(req.headers["content-type"] || "audio/webm").split(";")[0].trim();
   if (!contentType.startsWith("audio/")) throw new Error("Voice recording must use an audio content type.");
   const audio = await buffer(req);
@@ -2218,8 +2269,16 @@ async function handleVoiceTranscription(req) {
 
   const response = await sarvamRequest("/speech-to-text", { method: "POST", body: form });
   const payload = await response.json();
+  const rawTranscript = String(payload.transcript || "").trim();
+  if (!rawTranscript) throw new Error("No speech was detected in the recording.");
+  const normalized = normalizeVoiceTranscript(rawTranscript, await voiceVocabulary(actor));
   return {
-    transcript: String(payload.transcript || "").trim(),
+    transcript: normalized.normalizedTranscript,
+    rawTranscript,
+    normalizedTranscript: normalized.normalizedTranscript,
+    corrections: normalized.corrections,
+    needsReview: normalized.corrections.some((correction) => correction.confidence < 0.95),
+    languageCode: payload.language_code || null,
     language_code: payload.language_code || null,
   };
 }
@@ -2250,12 +2309,61 @@ function authorized(req) {
 }
 
 function authContext(req) {
-  if (!BRAIN_ACCESS_TOKENS.length) return { ok: true, actor: { name: "local-dev", role: "admin" } };
   const header = req.headers["authorization"] || "";
   const token = String(header).replace(/^Bearer\s+/i, "").trim();
-  if (!token) return { ok: false, actor: null };
+  // Browser clients authenticate with their TripzOS Supabase session. The
+  // session is verified immediately below by verifiedRequestActor; accepting
+  // it here only allows the request to reach that verification step. API/MCP
+  // clients continue to use a scoped bearer token.
+  const sessionToken = String(req.headers["x-tripzos-session"] || "").trim();
+  const credentialKind = requestCredentialKind({
+    sessionToken,
+    bearerToken: token,
+    hasSupabase: Boolean(supabase),
+    hasAccessTokens: BRAIN_ACCESS_TOKENS.length > 0,
+  });
+  if (credentialKind === "local") return { ok: true, actor: { name: "local-dev", role: "admin" } };
+  if (credentialKind === "session") return { ok: true, actor: { name: "tripzos-session", role: "member" } };
+  if (credentialKind !== "bearer") return { ok: false, actor: null };
   const actor = BRAIN_ACCESS_TOKENS.find((entry) => constantTimeTokenEqual(token, entry.token));
   return actor ? { ok: true, actor } : { ok: false, actor: null };
+}
+
+async function verifiedRequestActor(req, tokenActor) {
+  const sessionToken = String(req.headers["x-tripzos-session"] || "").trim();
+  if (!sessionToken || !supabase) return tokenActor;
+  const { data: authData, error: authError } = await supabase.auth.getUser(sessionToken);
+  if (authError || !authData?.user) throw new Error("Invalid TripzOS user session.");
+  const user = authData.user;
+  const { data: profile } = await supabase.from("profiles").select("display_name,role").eq("id", user.id).maybeSingle();
+  let membershipResult = await supabase
+    .from("team_members")
+    .select("owner_id,role,can_write,task_scope,can_finalize_tasks,active")
+    .eq("user_id", user.id)
+    .eq("active", true)
+    .limit(1);
+  if (membershipResult.error && /task_scope|can_finalize_tasks/i.test(membershipResult.error.message || "")) {
+    membershipResult = await supabase
+      .from("team_members")
+      .select("owner_id,role,can_write,active")
+      .eq("user_id", user.id)
+      .eq("active", true)
+      .limit(1);
+  }
+  if (membershipResult.error) throw new Error(membershipResult.error.message);
+  const memberships = membershipResult.data;
+  const membership = memberships?.[0] || null;
+  return {
+    name: profile?.display_name || user.email?.split("@")[0] || "TripzOS teammate",
+    role: membership?.role || profile?.role || (user.id === cachedOwnerId ? "owner" : "member"),
+    user_id: user.id,
+    workspace_owner_id: membership?.owner_id || user.id,
+    can_write: membership ? Boolean(membership.can_write) : true,
+    task_scope: membership?.task_scope || (membership ? "assigned" : "all"),
+    can_finalize_tasks: user.id === (membership?.owner_id || user.id) || Boolean(membership?.can_finalize_tasks),
+    capabilities: [],
+    source: "pwa",
+  };
 }
 
 function constantTimeTokenEqual(a, b) {
@@ -2273,9 +2381,15 @@ function readableActorName(actor) {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function canonicalAgentKey(value) {
+  const key = String(value || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!key) return null;
+  return key === "claude-engineer" ? "engineering-agent" : key;
+}
+
 function actorAgentKey(actor) {
-  if (actor?.agent_key) return actor.agent_key;
-  return String(actor?.role || "").toLowerCase() === "agent" ? actor?.name || null : null;
+  const raw = actor?.agent_key || (String(actor?.role || "").toLowerCase() === "agent" ? actor?.name : null);
+  return canonicalAgentKey(raw);
 }
 
 function eventActorFields(actor, source = "mcp") {
@@ -2296,6 +2410,222 @@ function authorActorFields(actor) {
     author_name: readableActorName(actor),
     author_role: actor?.role || null,
   };
+}
+
+let brainConversationSchemaAvailable;
+
+function isMissingBrainConversationSchema(error) {
+  return /brain_conversations|brain_messages|relation .* does not exist|schema cache/i.test(error?.message || "");
+}
+
+function conversationActorKey(actor) {
+  if (actor?.user_id) return `user:${actor.user_id}`;
+  const agentKey = actorAgentKey(actor);
+  if (agentKey) return `agent:${agentKey}`;
+  return actor?.name ? `token:${String(actor.name).toLowerCase()}` : null;
+}
+
+function conversationPersistenceAllowed(actor) {
+  return Boolean(supabase && actor?.user_id && brainConversationSchemaAvailable !== false);
+}
+
+async function getBrainConversation(actor, context = {}, surface = "chat", { create = false, limit = 60 } = {}) {
+  if (!conversationPersistenceAllowed(actor)) {
+    return {
+      available: false,
+      conversation: null,
+      messages: [],
+      summary: null,
+      lastDrafts: null,
+      warning: supabase && actor?.user_id ? "Conversation migration is not active; using device history." : null,
+    };
+  }
+  const ownerId = actor.workspace_owner_id || await getOwnerId();
+  const actorKey = conversationActorKey(actor);
+  const scope = resolveConversationScope(context, surface);
+  try {
+    let lookup = await bounded(
+      supabase
+        .from("brain_conversations")
+        .select("*")
+        .eq("owner_id", ownerId)
+        .eq("actor_key", actorKey)
+        .eq("scope_key", scope.scopeKey)
+        .maybeSingle(),
+    );
+    if (lookup.error) throw lookup.error;
+    let conversation = lookup.data;
+    if (!conversation && create) {
+      const inserted = await supabase
+        .from("brain_conversations")
+        .insert({
+          owner_id: ownerId,
+          actor_user_id: actor.user_id,
+          actor_key: actorKey,
+          scope_key: scope.scopeKey,
+          surface: scope.surface,
+          focus_kind: scope.focusKind,
+          focus_id: scope.focusId,
+          focus_label: scope.focusLabel,
+        })
+        .select("*")
+        .single();
+      if (inserted.error?.code === "23505") {
+        lookup = await bounded(
+          supabase
+            .from("brain_conversations")
+            .select("*")
+            .eq("owner_id", ownerId)
+            .eq("actor_key", actorKey)
+            .eq("scope_key", scope.scopeKey)
+            .single(),
+        );
+        if (lookup.error) throw lookup.error;
+        conversation = lookup.data;
+      } else if (inserted.error) {
+        throw inserted.error;
+      } else {
+        conversation = inserted.data;
+      }
+    }
+    if (!conversation) {
+      brainConversationSchemaAvailable = true;
+      return { available: true, conversation: null, messages: [], summary: null, lastDrafts: null, warning: null };
+    }
+    const rows = await bounded(
+      supabase
+        .from("brain_messages")
+        .select("id,client_message_id,role,content,parts,request_id,context_meta,status,created_at")
+        .eq("conversation_id", conversation.id)
+        .order("created_at", { ascending: false })
+        .limit(Math.min(100, Math.max(1, Number(limit) || 60))),
+    );
+    if (rows.error) throw rows.error;
+    const messages = [...(rows.data || [])].reverse();
+    const lastDrafts = [...messages].reverse().find((message) => message.role === "assistant" && message.parts?.drafts)?.parts?.drafts || null;
+    brainConversationSchemaAvailable = true;
+    return {
+      available: true,
+      conversation,
+      messages,
+      summary: conversation.summary || null,
+      lastDrafts,
+      warning: null,
+    };
+  } catch (error) {
+    if (isMissingBrainConversationSchema(error)) {
+      brainConversationSchemaAvailable = false;
+      return {
+        available: false,
+        conversation: null,
+        messages: [],
+        summary: null,
+        lastDrafts: null,
+        warning: "Conversation migration is not active; using device history.",
+      };
+    }
+    throw error;
+  }
+}
+
+async function persistBrainMessage(bundle, actor, message) {
+  if (!bundle?.available || !bundle.conversation || !actor?.user_id) return null;
+  const conversationId = bundle.conversation.id;
+  if (message.clientMessageId) {
+    const existing = await bounded(
+      supabase
+        .from("brain_messages")
+        .select("id")
+        .eq("conversation_id", conversationId)
+        .eq("client_message_id", message.clientMessageId)
+        .maybeSingle(),
+    );
+    if (existing.error) throw existing.error;
+    if (existing.data) return existing.data;
+  }
+  const ownerId = actor.workspace_owner_id || await getOwnerId();
+  const inserted = await supabase
+    .from("brain_messages")
+    .insert({
+      conversation_id: conversationId,
+      owner_id: ownerId,
+      actor_user_id: actor.user_id,
+      client_message_id: message.clientMessageId || null,
+      role: message.role,
+      content: String(message.content || "").slice(0, 24_000),
+      parts: message.parts && typeof message.parts === "object" ? message.parts : {},
+      request_id: message.requestId || null,
+      context_meta: message.contextMeta || null,
+      status: message.status || "completed",
+    })
+    .select("id")
+    .single();
+  if (inserted.error) throw inserted.error;
+  const title = message.role === "user" && !bundle.conversation.title
+    ? String(message.content || "New Brain conversation").replace(/\s+/g, " ").trim().slice(0, 90)
+    : bundle.conversation.title;
+  const updated = await supabase
+    .from("brain_conversations")
+    .update({ title, last_message_at: now(), updated_at: now() })
+    .eq("id", conversationId)
+    .eq("owner_id", ownerId);
+  if (updated.error) throw updated.error;
+  bundle.conversation = { ...bundle.conversation, title, last_message_at: now(), updated_at: now() };
+  return inserted.data;
+}
+
+async function refreshBrainConversationSummary(bundle, actor) {
+  if (!bundle?.available || !bundle.conversation || !actor?.user_id) return null;
+  const rows = await bounded(
+    supabase
+      .from("brain_messages")
+      .select("role,content,created_at")
+      .eq("conversation_id", bundle.conversation.id)
+      .eq("status", "completed")
+      .order("created_at", { ascending: false })
+      .limit(60),
+  );
+  if (rows.error) throw rows.error;
+  const chronological = [...(rows.data || [])].reverse();
+  const summary = buildConversationDigest(chronological);
+  const ownerId = actor.workspace_owner_id || await getOwnerId();
+  const updated = await supabase
+    .from("brain_conversations")
+    .update({ summary, updated_at: now() })
+    .eq("id", bundle.conversation.id)
+    .eq("owner_id", ownerId);
+  if (updated.error) throw updated.error;
+  bundle.summary = summary;
+  return summary;
+}
+
+function conversationUiMessages(bundle) {
+  return (bundle?.messages || [])
+    .filter((message) => message.status === "completed" && (message.role === "user" || message.role === "assistant"))
+    .map((message) => ({
+      id: message.client_message_id || message.id,
+      role: message.role,
+      parts: [{ type: "text", text: message.content }],
+    }));
+}
+
+async function resetBrainConversation(actor, context = {}, surface = "chat") {
+  const bundle = await getBrainConversation(actor, context, surface, { create: false, limit: 1 });
+  if (!bundle.available || !bundle.conversation) return { cleared: true, persisted: false, warning: bundle.warning };
+  const ownerId = actor.workspace_owner_id || await getOwnerId();
+  const deleted = await supabase
+    .from("brain_messages")
+    .delete()
+    .eq("conversation_id", bundle.conversation.id)
+    .eq("owner_id", ownerId);
+  if (deleted.error) throw deleted.error;
+  const updated = await supabase
+    .from("brain_conversations")
+    .update({ title: null, summary: null, last_message_at: null, updated_at: now() })
+    .eq("id", bundle.conversation.id)
+    .eq("owner_id", ownerId);
+  if (updated.error) throw updated.error;
+  return { cleared: true, persisted: true, conversationId: bundle.conversation.id };
 }
 
 function originAllowed(req) {
@@ -2533,6 +2863,10 @@ function parseLegacyProposalPriority(text) {
 const objectSchema = (properties, required = []) => ({ type: "object", properties, required });
 const string = (description) => ({ type: "string", description });
 const toolDefinitions = [
+  ["brain_get_tool_guide", "Get the permission-filtered TripzOS MCP tool catalog with purposes, workflows, access requirements, mutation risk, arguments, and related tools. Call this when a client or AI needs to understand which tool to use.", objectSchema({
+    category: string("Optional category filter returned by this guide, such as tasks, goals, agents, knowledge, workspace, or planning"),
+    include_schemas: { type: "boolean", description: "Include complete MCP input schemas; defaults to true" },
+  })],
   ["brain_context", "Retrieve compact, source-linked context before planning or mutation.", objectSchema({ query: string("Natural-language question or update"), depth: { type: "string", enum: ["brief", "standard", "deep"] } }, ["query"])],
   ["brain_search", "Search tasks and indexed records.", objectSchema({ query: string("Search query") }, ["query"])],
   ["brain_get_project", "Get a project summary and its related tasks.", objectSchema({ project_id: string("Project id") }, ["project_id"])],
@@ -2630,7 +2964,7 @@ const TOOL_ACCESS = new Map(Object.entries({
   brain_propose_stream_knowledge_update: COLLAB_MUTATION_ROLES,
   brain_approve_stream_knowledge_update: ADMIN_TOOL_ROLES,
   brain_reject_stream_knowledge_update: ADMIN_TOOL_ROLES,
-  brain_capture: TEAM_MUTATION_ROLES,
+  brain_capture: COLLAB_MUTATION_ROLES,
   brain_record_event: COLLAB_MUTATION_ROLES,
   brain_delete_task: ADMIN_TOOL_ROLES,
   brain_propose_reschedule: TEAM_MUTATION_ROLES,
@@ -2662,16 +2996,191 @@ function ensureToolAccess(name, actor) {
     const actorName = actor?.name || "unknown-client";
     throw new Error(`${name}: access denied for ${actorName} (${role})`);
   }
+  if (role === "agent" && name === "brain_capture" && !canAgentUseCapability(actor, "task:create")) {
+    throw new Error(`${name}: this agent is not allowed to create tasks`);
+  }
+  if (role === "agent" && name === "brain_record_event" && !canAgentUseCapability(actor, "task:manage_assigned")) {
+    throw new Error(`${name}: this agent is not allowed to update assigned tasks`);
+  }
+  if (role === "agent" && name.startsWith("brain_agent_") && !canAgentUseCapability(actor, "task:manage_assigned")) {
+    throw new Error(`${name}: this agent is not allowed to manage assigned tasks`);
+  }
 }
 
 function canUseTool(name, actor) {
   const role = normalizeAccessRole(actor?.role || "read");
   const allowedRoles = TOOL_ACCESS.get(name) || READ_TOOL_ROLES;
-  return allowedRoles.includes(role);
+  if (!allowedRoles.includes(role)) return false;
+  if (role === "agent" && name === "brain_capture") return canAgentUseCapability(actor, "task:create");
+  if (role === "agent" && name === "brain_record_event") return canAgentUseCapability(actor, "task:manage_assigned");
+  if (role === "agent" && name.startsWith("brain_agent_")) return canAgentUseCapability(actor, "task:manage_assigned");
+  return true;
+}
+
+function toolAnnotations(name) {
+  const mutatesState = TOOL_ACCESS.has(name);
+  return {
+    readOnlyHint: !mutatesState,
+    destructiveHint: name === "brain_delete_task" || name === "brain_delete_goal",
+    idempotentHint: !mutatesState,
+    openWorldHint: false,
+  };
 }
 
 function visibleTools(actor) {
-  return toolDefinitions.filter((toolDef) => canUseTool(toolDef.name, actor));
+  return toolDefinitions
+    .filter((toolDef) => canUseTool(toolDef.name, actor))
+    .map((toolDef) => ({ ...toolDef, annotations: toolAnnotations(toolDef.name) }));
+}
+
+const TOOL_CATEGORIES = {
+  discovery: {
+    label: "Discovery and context",
+    purpose: "Find authoritative TripzOS records and resolve exact IDs before planning or changing state.",
+    workflow: ["brain_get_tool_guide", "brain_context", "brain_search", "the relevant brain_get_* tool"],
+  },
+  tasks: {
+    label: "Task operations",
+    purpose: "Create, inspect, assign, update, review, or delete tasks with an audited timeline.",
+    workflow: ["brain_context or brain_search", "brain_get_task", "the relevant task mutation", "brain_get_task to verify"],
+  },
+  goals: {
+    label: "Goals and plans",
+    purpose: "Inspect or maintain measurable goals and their markdown execution plans.",
+    workflow: ["brain_get_goals", "brain_get_plan", "brain_update_goal or brain_update_plan", "brain_get_goals to verify"],
+  },
+  knowledge: {
+    label: "Stream knowledge",
+    purpose: "Read canonical stream knowledge and propose approval-controlled updates.",
+    workflow: ["brain_get_stream_knowledge", "perform work", "brain_propose_stream_knowledge_update", "owner approval"],
+  },
+  agents: {
+    label: "Agent work",
+    purpose: "Discover agents and manage work assigned to a token-bound OpenClaw agent.",
+    workflow: ["brain_get_agents", "brain_get_agent_tasks", "brain_agent_start_task", "brain_agent_update_task", "brain_agent_complete_task or brain_agent_block_task"],
+  },
+  workspace: {
+    label: "Workspace proposals",
+    purpose: "Develop, discuss, approve, and convert larger plans without silently creating tasks.",
+    workflow: ["workspace_create_proposal", "workspace_add_comment or workspace_update_proposal", "workspace_approve_proposal", "workspace_convert_items_to_tasks"],
+  },
+  planning: {
+    label: "Planning and review",
+    purpose: "Prepare daily/weekly plans and approval-controlled schedule changes.",
+    workflow: ["brain_get_today or brain_get_week", "brain_prepare_weekly_review", "brain_propose_reschedule", "brain_approve_proposal"],
+  },
+};
+
+function toolCategory(name) {
+  if (name.startsWith("workspace_")) return "workspace";
+  if (name.includes("stream_knowledge")) return "knowledge";
+  if (name.includes("agent")) return "agents";
+  if (name.includes("goal") || name.includes("plan")) return "goals";
+  if (name.includes("week") || name.includes("today") || name.includes("reschedule") || name.includes("weekly_review") || name === "brain_approve_proposal") return "planning";
+  if (name.includes("task") || name === "brain_capture" || name === "brain_record_event") return "tasks";
+  return "discovery";
+}
+
+function toolWhenToUse(name, category) {
+  if (name === "brain_get_tool_guide") return "Use at client setup, after authentication changes, or whenever the model is unsure which TripzOS function fits the request.";
+  if (name === "brain_context") return "Use first for natural-language planning, prioritization, or any request that spans several workspace entities.";
+  if (name === "brain_search") return "Use when a title, name, or fragment is known but the exact record ID is not.";
+  if (name === "brain_capture") return "Use to create one new task from rough natural language when no existing task ID is involved.";
+  if (name === "brain_record_event") return "Use to update one exact existing task and append an audited reason or progress note.";
+  if (name === "brain_delete_task" || name === "brain_delete_goal") return "Use only for an explicitly requested duplicate or junk record after confirming the exact ID; this is destructive.";
+  if (name.startsWith("brain_get_") || name.startsWith("workspace_get_")) return "Use for a read-only authoritative lookup before choosing or verifying a mutation.";
+  if (name.includes("approve") || name.includes("reject") || name.includes("send_back")) return "Use only after an explicit owner/admin decision on an existing pending record.";
+  if (name.includes("propose") || name.includes("request_")) return "Use when the change needs review; this records a pending proposal/request without silently finalizing it.";
+  if (name.startsWith("brain_agent_")) return "Use by the authenticated, token-bound agent to report the lifecycle of work assigned to that same agent.";
+  if (name.startsWith("workspace_")) return "Use for a multi-step initiative that should be discussed and approved before normal tasks are created.";
+  if (category === "tasks") return "Use after resolving the exact task and confirming that the requested state change is authorized.";
+  if (category === "goals") return "Use after resolving the exact goal; task rollups remain server-computed and should not be manually fabricated.";
+  return "Use when its stated purpose matches the current TripzOS request and all required IDs are known.";
+}
+
+function toolRelatedNames(name) {
+  if (name === "brain_get_tool_guide") return ["brain_context", "brain_search"];
+  if (name === "brain_context" || name === "brain_search") return ["brain_get_task", "brain_get_project", "brain_get_goals"];
+  if (name === "brain_capture") return ["brain_context", "brain_search", "brain_get_task"];
+  if (name === "brain_record_event") return ["brain_search", "brain_get_task", "brain_get_timeline"];
+  if (name.includes("task")) return ["brain_search", "brain_get_task", "brain_get_timeline"];
+  if (name.includes("goal") || name.includes("plan")) return ["brain_get_goals", "brain_get_plan"];
+  if (name.includes("stream_knowledge")) return ["brain_get_stream_knowledge", "brain_search_stream_knowledge"];
+  if (name.startsWith("workspace_")) return ["workspace_get_proposal", "workspace_add_comment"];
+  if (name.includes("agent")) return ["brain_get_agents", "brain_get_agent_tasks"];
+  return ["brain_context"];
+}
+
+function toolCapabilities(name) {
+  if (name === "brain_capture") return ["Agents: task:create"];
+  if (name === "brain_record_event") return ["Agents: task:manage_assigned; updates are restricted to the token-bound agent's assigned tasks"];
+  if (name.startsWith("brain_agent_")) {
+    return name === "brain_agent_complete_task"
+      ? ["Agents: task:manage_assigned", "Agents: task:finalize_assigned enables direct finalization; otherwise completion requests review"]
+      : ["Agents: task:manage_assigned"];
+  }
+  return [];
+}
+
+function compactSchemaArguments(schema) {
+  const required = new Set(schema?.required || []);
+  return Object.entries(schema?.properties || {}).map(([name, property]) => ({
+    name,
+    required: required.has(name),
+    type: property.type || (property.enum ? "string" : "object"),
+    ...(property.enum ? { allowedValues: property.enum } : {}),
+    ...(property.description ? { description: property.description } : {}),
+  }));
+}
+
+function buildToolGuide(actor, args = {}) {
+  const available = visibleTools(actor);
+  const requestedCategory = String(args.category || "").trim().toLowerCase();
+  const filtered = requestedCategory ? available.filter((tool) => toolCategory(tool.name) === requestedCategory) : available;
+  const includeSchemas = args.include_schemas !== false;
+  const categoryKeys = [...new Set(filtered.map((tool) => toolCategory(tool.name)))];
+  return {
+    guideVersion: 1,
+    server: "orbit-brain",
+    catalogScope: "permission-filtered",
+    authenticatedAs: {
+      name: actor?.name || "unknown-client",
+      role: normalizeAccessRole(actor?.role || "read"),
+      agentKey: actorAgentKey(actor),
+    },
+    operatingRules: [
+      "Use brain_context or a read tool before mutations; never invent record IDs.",
+      "Prefer proposal/review tools when approval is required and audited mutation tools for direct changes.",
+      "Agent tokens are bound to their agentKey and may manage only their own assigned work.",
+      "After a mutation, fetch the affected record again when the client needs confirmation.",
+    ],
+    categories: categoryKeys.map((key) => ({ key, ...TOOL_CATEGORIES[key] })),
+    availableToolCount: filtered.length,
+    unavailableToolCount: toolDefinitions.length - available.length,
+    filters: { category: requestedCategory || null, includeSchemas },
+    tools: filtered.map((tool) => {
+      const category = toolCategory(tool.name);
+      const allowedRoles = TOOL_ACCESS.get(tool.name) || READ_TOOL_ROLES;
+      const mutatesState = TOOL_ACCESS.has(tool.name);
+      return {
+        name: tool.name,
+        category,
+        purpose: tool.description,
+        whenToUse: toolWhenToUse(tool.name, category),
+        access: {
+          allowedRoles,
+          capabilities: toolCapabilities(tool.name),
+          mutatesState,
+          approvalRequired: /propose|request_task_review/.test(tool.name),
+          destructive: tool.name === "brain_delete_task" || tool.name === "brain_delete_goal",
+        },
+        mcpAnnotations: tool.annotations,
+        arguments: compactSchemaArguments(tool.inputSchema),
+        ...(includeSchemas ? { inputSchema: tool.inputSchema } : {}),
+        relatedTools: toolRelatedNames(tool.name).filter((related) => related !== tool.name && available.some((candidate) => candidate.name === related)),
+      };
+    }),
+  };
 }
 
 /** Minimal required-arg validation against the declared tool schemas. */
@@ -2684,9 +3193,56 @@ function validateToolArgs(name, args) {
   }
 }
 
+const AGENT_TASK_CHANGE_FIELDS = new Set([
+  "title",
+  "description",
+  "priority",
+  "due_at",
+  "due_date",
+  "effort_minutes",
+  "effortMinutes",
+  "stream_id",
+  "streamId",
+  "project_id",
+  "projectId",
+  "goal_id",
+  "goalId",
+]);
+
+function safeAgentTaskChanges(name, changes = {}) {
+  const safe = {};
+  const rejected = [];
+  for (const [key, value] of Object.entries(changes || {})) {
+    if (AGENT_TASK_CHANGE_FIELDS.has(key)) safe[key] = value;
+    else rejected.push(key);
+  }
+  if (rejected.length) {
+    throw new Error(`${name}: agents cannot change protected task fields: ${rejected.join(", ")}`);
+  }
+  return safe;
+}
+
+function safeAgentProgressStatus(name, status) {
+  if (status === undefined || status === null || status === "") return undefined;
+  const normalized = status === "in_progress" ? "progress" : String(status).toLowerCase();
+  if (!["todo", "progress", "blocked"].includes(normalized)) {
+    throw new Error(`${name}: status must be todo, progress, or blocked; use brain_agent_complete_task for completion`);
+  }
+  return normalized;
+}
+
 async function callTool(name, args = {}, actor = { name: "local-dev", role: "admin" }) {
   ensureToolAccess(name, actor);
   validateToolArgs(name, args);
+  const boundAgentKey = actorAgentKey(actor);
+  const requestedAgentKey = canonicalAgentKey(args.agent_key);
+  if (normalizeAccessRole(actor?.role) === "agent" && requestedAgentKey && boundAgentKey && requestedAgentKey !== boundAgentKey) {
+    throw new Error(`${name}: agent token is bound to ${boundAgentKey}`);
+  }
+  if (normalizeAccessRole(actor?.role) === "agent" && args.agent_key && requestedAgentKey) {
+    args = { ...args, agent_key: requestedAgentKey };
+  }
+  if (name === "brain_get_tool_guide") return buildToolGuide(actor, args);
   if (name === "brain_context") return repo.context(args.query || "", args.depth);
   if (name === "brain_search") return repo.searchTasks(args.query || "");
   if (name === "brain_get_project") return repo.getProject(args.project_id);
@@ -2718,8 +3274,32 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
     if (!result) throw new Error(`brain_reject_stream_knowledge_update: update "${args.update_id}" not found`);
     return result;
   }
-  if (name === "brain_capture") return repo.capture(args.raw_message || "", "mcp", actor);
-  if (name === "brain_record_event") return repo.updateTask(args.task_id, args.changes || {}, args.note, "mcp", actor);
+  if (name === "brain_capture") {
+    if (normalizeAccessRole(actor?.role) === "agent") {
+      if (!boundAgentKey) throw new Error(`${name}: agent token is not bound to an agent key`);
+      const identity = await repo.getAgent(boundAgentKey);
+      if (!identity?.agent) throw new Error(`${name}: bound agent "${boundAgentKey}" is not registered in TripzOS People`);
+    }
+    const result = await repo.capture(args.raw_message || "", "mcp", actor);
+    if (normalizeAccessRole(actor?.role) === "agent" && boundAgentKey && result?.task?.id) {
+      const assigned = await repo.assignTaskToAgent(result.task.id, boundAgentKey, "Agent-created task assigned to its authenticated creator.", "mcp", actor);
+      return { ...result, task: assigned?.task || result.task };
+    }
+    return result;
+  }
+  if (name === "brain_record_event") {
+    if (normalizeAccessRole(actor?.role) === "agent") {
+      const { status, ...changes } = args.changes || {};
+      return repo.agentUpdateTask(args.task_id, boundAgentKey, {
+        status: safeAgentProgressStatus(name, status),
+        changes: safeAgentTaskChanges(name, changes),
+        eventType: "agent_progress",
+        note: args.note || "Agent updated assigned task.",
+        agentStatus: status === "blocked" ? "blocked" : "working",
+      }, "mcp", actor);
+    }
+    return repo.updateTask(args.task_id, args.changes || {}, args.note, "mcp", actor);
+  }
   if (name === "brain_delete_task") {
     const result = await repo.deleteTask(args.task_id);
     if (!result) throw new Error(`brain_delete_task: task "${args.task_id}" not found`);
@@ -2748,8 +3328,8 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
   }
   if (name === "brain_agent_update_task") {
     return repo.agentUpdateTask(args.task_id, args.agent_key, {
-      status: args.status,
-      changes: args.changes || {},
+      status: safeAgentProgressStatus(name, args.status),
+      changes: safeAgentTaskChanges(name, args.changes || {}),
       eventType: "agent_progress",
       note: args.note,
       agentStatus: "working",
@@ -2759,13 +3339,25 @@ async function callTool(name, args = {}, actor = { name: "local-dev", role: "adm
     const artifacts = Array.isArray(args.artifacts) && args.artifacts.length
       ? `\n\nArtifacts:\n${args.artifacts.map((item) => `- ${item}`).join("\n")}`
       : "";
-    return repo.agentUpdateTask(args.task_id, args.agent_key, {
+    const canFinalize = canAgentUseCapability(actor, "task:finalize_assigned");
+    return repo.agentUpdateTask(args.task_id, boundAgentKey || args.agent_key, canFinalize ? {
+      status: "done",
+      changes: {
+        review_requested_action: null,
+        review_note: null,
+        review_requested_at: null,
+        completed_by_agent_key: boundAgentKey || args.agent_key,
+      },
+      eventType: "agent_completed",
+      summary: `${args.summary}${artifacts}`,
+      agentStatus: "idle",
+    } : {
       status: "review",
       changes: {
         review_requested_action: "complete",
         review_note: `${args.summary}${artifacts}`,
         review_requested_at: new Date().toISOString(),
-        completed_by_agent_key: args.agent_key,
+        completed_by_agent_key: boundAgentKey || args.agent_key,
       },
       eventType: "completion_requested",
       summary: `${args.summary}${artifacts}`,
@@ -3081,16 +3673,18 @@ const CHAT_SYSTEM = `You are TripzOS Brain, a warm, concise productivity assista
 How to respond:
 - Reply like a thoughtful chief-of-staff: conversational, specific, and brief. Plain text with light markdown (bold, lists, short code) is welcome. Never sound like a form or a status dump.
 - Treat CONTEXT from the TripzOS PWA as the current source of truth for tasks, goals, projects, habits, workouts, and people. OpenClaw memory is background; if it conflicts with CONTEXT, CONTEXT wins.
-- Use CONTEXT.actor.displayName as the current speaker. When the user asks for "my work", "my briefing", "my inbox", or "what should I do", prioritize CONTEXT.myTasks, then company priorities relevant to their stream/project context. If CONTEXT.myTasks is empty, say you do not see assigned work for them yet and offer to help assign or capture it. If CONTEXT.actor.isWorkspaceOwner is true or the actor role is owner/manager, it is fine to summarize the broader company board.
+- Use CONTEXT.actor.displayName as the current speaker. CONTEXT.tasks is already visibility-filtered and ranked for the current actor, focus, due dates, recency, and message relevance. When the user asks for "my work", "my briefing", "my inbox", or "what should I do", prioritize assigned items in CONTEXT.tasks, then company priorities relevant to their stream/project context. If CONTEXT.tasks is empty, say you do not see assigned work for them yet and offer to help assign or capture it. If CONTEXT.actor.isWorkspaceOwner is true or the actor role is owner/manager, it is fine to summarize the broader company board.
 - If CONTEXT.focusedReference is present, the user opened chat from that stream/project/task/goal. Use it as the default scope for discussion and drafts. For new tasks/goals, prefer its streamId/projectId when present unless the user clearly names a different stream or project. Use CONTEXT.focusedTasks and CONTEXT.focusedGoals first when answering "this", "here", "for this project", "what next", or planning questions.
+- CONTEXT.conversation is server-owned memory for this actor and focus. Use its summary and lastDrafts to resolve conversational follow-ups such as "it", "that task", "make it tomorrow", or "assign that to Arya". A follow-up to an unsaved draft should produce a corrected replacement draft, never pretend the earlier draft was saved.
 - HINTS are server-computed shortcuts (a likely duplicate, a likely referenced task, a parsed time). Use them to decide, but always phrase the reply in your own words — never echo a hint verbatim.
 
 Answering questions:
-- For todos, what's due, today/tomorrow, overdue, blockers, meetings, or "what next", answer directly from CONTEXT.taskSummary, CONTEXT.todayTasks, CONTEXT.tomorrowTasks, and CONTEXT.openTasks. Meetings are stored as tasks — search titles/descriptions for meeting-like terms. If CONTEXT.sourceStatus.tasksLoaded is false and no task arrays exist, say the task context is still loading rather than guessing.
+- For todos, what's due, today/tomorrow, overdue, blockers, meetings, or "what next", answer directly from CONTEXT.taskSummary, CONTEXT.todayTasks, CONTEXT.tomorrowTasks, and CONTEXT.tasks. Meetings are stored as tasks — search titles/descriptions for meeting-like terms. If CONTEXT.sourceStatus.tasksLoaded is false and no task arrays exist, say the task context is still loading rather than guessing.
 
 Proposing drafts (call a tool only when the user clearly wants to add/log/move something — one draft per distinct item):
-- create_task_draft — a NEW task. First check HINTS.possibleDuplicate and CONTEXT.recentTasks: if an active or completed task already covers it, do NOT create a draft; name the existing task (title, status, id) and suggest a note, reopen, or reschedule instead. Otherwise write a clear imperative title and a 1–3 sentence description (intent + definition of done). Set area "Work" for company stream/project work, else "Personal". Map streamId/projectId/goalId ONLY to ids present in CONTEXT, else null — never invent ids. Personal streams are valid: for gym/fitness/health/training tasks use the personal Health & Fitness stream id when present in CONTEXT.streams; for learning use Learning; for habits use Mindset & Habits. Infer priority, a due bucket (today/tomorrow/backlog) and effortMinutes when implied; set dueAt (ISO) only when a clock time is stated.
+- create_task_draft — a NEW task. First check HINTS.possibleDuplicate and CONTEXT.tasks: if an active or completed task already covers it, do NOT create a draft; name the existing task (title, status, id) and suggest a note, reopen, or reschedule instead. Otherwise write a clear imperative title and a 1–3 sentence description (intent + definition of done). Set area "Work" for company stream/project work, else "Personal". Map streamId/projectId/goalId ONLY to ids present in CONTEXT, else null — never invent ids. Personal streams are valid: for gym/fitness/health/training tasks use the personal Health & Fitness stream id when present in CONTEXT.streams; for learning use Learning; for habits use Mindset & Habits. Infer priority, a due bucket (today/tomorrow/backlog) and effortMinutes when implied; set dueAt (ISO) only when a clock time is stated.
 - Assignment — when the user says assign/owner/person names like Arya, Kajal, Sanjeet, OpenClaw Main Agent, Finance Agent, or Engineering Agent, map assigneeId ONLY from CONTEXT.people. People may be humans or agents; agents have kind="agent", agentKey, status, and capabilities. Set assigneeName to the matched person/agent name. If the actor is a team member creating their own work and no other assignee is named, assign it to the actor when their name exists in CONTEXT.people. Leave assigneeId null for Sanjeet-owned/unassigned company work.
+- If a person, task, project, stream, or goal reference has multiple plausible matches, ask one concise clarification question instead of guessing or emitting a draft.
 - TripzOS issue reports — if the user says the app/Brain/goal submission/task update/install flow is broken, buggy, stuck, or confusing, create a Work task draft for the engineering/main OpenClaw agent to investigate. Prefer the Tech stream if present; use a TripzOS/Orbit project only if one exists in CONTEXT.projects, otherwise leave projectId null. Tag it with "tripzos-issue" and "agent-candidate". Include reproduction steps, expected behavior, actual behavior, affected screen, and the user's exact symptom when available. Use priority High for blocking create/update/login/Brain failures, otherwise Medium. Do not claim an agent has started; say you drafted an issue task for confirmation.
 - create_goal_draft — a NEW measurable outcome/goal. Use this when the owner says "goal", "target", "objective", "plan to", "I want to achieve", or asks to create a plan/roadmap. First check HINTS.possibleGoalDuplicate and CONTEXT.goals: if a similar goal already exists, do NOT create a duplicate; refer to the existing goal and suggest updating its plan or adding tasks. Map area, streamId, and projectId only from CONTEXT. For personal fitness goals use the Health & Fitness stream id when present. Use metric/currentValue/targetValue/targetDate when implied. Include planMd as concise markdown bullets/checkpoints when the owner asks for a plan or the goal needs one.
 - update_task_draft — change an EXISTING task. Use add_note, complete, block, skip, reschedule, or update_fields. taskId MUST be an exact id from CONTEXT; never invent or shorten ids. HINTS.referencedTask is the likely match. For reschedules include dueAt as ISO — HINTS.parsedDueAt is the parsed time when present. For priority/time/due/effort/title/details/assignee changes, use action="update_fields" and include only the concrete fields to change: priority, dueAt, effortMinutes, title, description, assigneeId, assigneeName. Use assigneeId only from CONTEXT.people; use null only when assigning back to Sanjeet/unassigned owner work.
@@ -3220,12 +3814,13 @@ const CHAT_TOOLS = {
 };
 
 /** Force one named tool and return its validated input object. */
-async function runForcedTool({ model, system, messages, tool, maxTokens = 1200 }) {
+async function runForcedTool({ model, system, messages, tool, maxTokens = 1200, signal }) {
   if (AI_PROVIDER === "openclaw-gateway") {
     const response = await runOpenClawChat({
       system: jsonSystem(system, tool),
       messages,
       maxTokens,
+      signal,
     });
     const input = parseJsonObject(response.content);
     if (input) return input;
@@ -3254,7 +3849,7 @@ async function runForcedTool({ model, system, messages, tool, maxTokens = 1200 }
     messages,
     tools: [{ ...tool, cache_control: EPHEMERAL }],
     tool_choice: { type: "tool", name: tool.name },
-  });
+  }, signal ? { signal } : undefined);
   const block = res.content.find((b) => b.type === "tool_use" && b.name === tool.name);
   if (!block) throw new Error("Model did not return the expected tool call.");
   return block.input;
@@ -3306,7 +3901,7 @@ function systemText(system) {
   return system.map((block) => block.text || "").join("\n\n");
 }
 
-async function runOpenClawChat({ system, messages, tools, toolChoice, maxTokens }) {
+async function runOpenClawChat({ system, messages, tools, toolChoice, maxTokens, signal }) {
   if (!OPENCLAW_GATEWAY_URL || !OPENCLAW_GATEWAY_TOKEN) {
     throw new AiUnavailableError("OpenClaw Gateway unavailable");
   }
@@ -3322,6 +3917,9 @@ async function runOpenClawChat({ system, messages, tools, toolChoice, maxTokens 
     response = await fetch(`${OPENCLAW_GATEWAY_URL}/v1/chat/completions`, {
       method: "POST",
       headers,
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(OPENCLAW_CHAT_TIMEOUT_MS)])
+        : AbortSignal.timeout(OPENCLAW_CHAT_TIMEOUT_MS),
       body: JSON.stringify({
         model: OPENCLAW_MODEL,
         messages: [{ role: "system", content: systemText(system) }, ...messages],
@@ -3341,7 +3939,11 @@ async function runOpenClawChat({ system, messages, tools, toolChoice, maxTokens 
           : {}),
       }),
     });
-  } catch {
+  } catch (error) {
+    if (signal?.aborted || error?.name === "AbortError") throw error;
+    if (error?.name === "TimeoutError") {
+      throw new AiUnavailableError("The Brain model timed out. Please try again.");
+    }
     throw new AiUnavailableError("Cannot reach the OpenClaw Gateway.");
   }
 
@@ -3412,9 +4014,10 @@ Agent key: ${agentKey}
 Current TripzOS actor/context:
 ${JSON.stringify({
     actor: context?.actor ?? null,
+    conversation: context?.conversation ?? null,
     focusedReference: context?.focusedReference ?? null,
     focusedTasks: context?.focusedTasks ?? [],
-    myTasks: context?.myTasks ?? [],
+    tasks: context?.tasks ?? [],
     people: context?.people ?? [],
   }, null, 2)}
 
@@ -3422,7 +4025,7 @@ Conversation:
 ${transcript}`;
 }
 
-async function runOpenClawAgentChat({ agentKey, agentName, messages, context }) {
+async function runOpenClawAgentChat({ agentKey, agentName, messages, context, signal }) {
   const openclawAgentId = resolveOpenClawAgentId(agentKey);
   const actorPart = sanitizeSessionPart(context?.actor?.userId || context?.actor?.displayName || "user");
   const sessionPart = sanitizeSessionPart(agentKey);
@@ -3454,6 +4057,7 @@ async function runOpenClawAgentChat({ agentKey, agentName, messages, context }) 
       ],
       {
         env,
+        signal,
         timeout: OPENCLAW_AGENT_TIMEOUT_MS,
         maxBuffer: 1024 * 1024 * 4,
       },
@@ -3490,33 +4094,256 @@ function toAnthropicMessages(rawMessages) {
   return alternating.slice(-20);
 }
 
-async function handleAiChat(body) {
+function taskContextRow(row) {
+  const task = sbRowToTask(row);
+  return {
+    id: task.id,
+    title: task.title,
+    description: task.description ? String(task.description).slice(0, 350) : null,
+    status: task.status,
+    priority: task.priority,
+    dueAt: task.due_at,
+    effortMinutes: task.effort_minutes,
+    streamId: task.stream_id,
+    projectId: task.project_id,
+    goalId: task.goal_id,
+    assigneeId: task.assignee_id,
+    stream: task.stream,
+    project: task.project,
+    goal: task.goal,
+    owner: task.assignee || "Sanjeet",
+    area: task.area,
+    blocker: task.status === "blocked" ? task.description?.slice(0, 240) || null : null,
+    reviewRequestedAction: task.reviewRequestedAction,
+    updatedAt: row.updated_at || null,
+    contributesToGoal: row.contributes_to_goal ?? true,
+  };
+}
+
+async function authoritativeBrainContext(clientContext = {}, messages = [], actor = null, surface = "chat", conversation = null) {
+  const requestId = randomUUID();
+  const snapshotAt = now();
+  if (!supabase) {
+    return {
+      context: { ...clientContext, contextVersion: 2, surface },
+      meta: { requestId, contextVersion: 2, snapshotAt, surface, source: "client-fallback", warnings: ["Server storage is unavailable."] },
+    };
+  }
+
+  const warnings = [];
+  try {
+    const ownerId = actor?.workspace_owner_id || clientContext?.actor?.workspaceOwnerId || await getOwnerId();
+    const focus = clientContext?.focusedReference || clientContext?.focus || null;
+    const latestMessage = [...messages].reverse().find((message) => message?.role === "user")?.content || "";
+    const [streamsResult, projectsResult, peopleResult, tasksResult] = await Promise.all([
+      supabase.from("streams").select("id,name,area:areas(kind)").eq("owner_id", ownerId).order("name"),
+      supabase.from("projects").select("id,name,stream_id,objective,current_focus,health,target_date").eq("owner_id", ownerId).order("name"),
+      supabase.from("people").select("id,name,kind,agent_key,status,capabilities").eq("owner_id", ownerId).order("name"),
+      supabase.from("tasks").select(SB_TASK_SELECT).eq("owner_id", ownerId).order("updated_at", { ascending: false }).limit(240),
+    ]);
+    for (const result of [streamsResult, projectsResult, peopleResult, tasksResult]) {
+      if (result.error) throw new Error(result.error.message);
+    }
+
+    let goalsResult = await supabase
+      .from("goals_with_rollup")
+      .select("*, area:areas(kind)")
+      .eq("owner_id", ownerId)
+      .order("target_date", { ascending: true, nullsFirst: false });
+    if (goalsResult.error) {
+      warnings.push("Goal rollup migration is not active; using metric-only goal context.");
+      goalsResult = await supabase.from("goals").select("*, area:areas(kind)").eq("owner_id", ownerId).order("target_date", { ascending: true, nullsFirst: false });
+    }
+    if (goalsResult.error) throw new Error(goalsResult.error.message);
+
+    let vocabulary = [];
+    const vocabularyResult = await supabase
+      .from("workspace_vocabulary")
+      .select("canonical_text,aliases,term_type,entity_id,pronunciation_hint")
+      .eq("owner_id", ownerId)
+      .eq("active", true);
+    if (!vocabularyResult.error) vocabulary = vocabularyResult.data || [];
+
+    const people = (peopleResult.data || []).map((person) => ({
+      id: person.id,
+      name: person.name,
+      kind: person.kind || "human",
+      agentKey: person.agent_key || null,
+      status: person.status || null,
+      capabilities: person.capabilities || [],
+      aliases: vocabulary.filter((term) => term.entity_id === person.id || term.canonical_text.toLowerCase() === person.name.toLowerCase()).flatMap((term) => term.aliases || []),
+    }));
+    const actorPerson = people.find((person) => normalizeForDuplicate(person.name) === normalizeForDuplicate(actor?.name));
+    const verifiedActor = actor
+      ? {
+          userId: actor.user_id || null,
+          displayName: readableActorName(actor) || actor.name || "TripzOS teammate",
+          role: actor.role || "member",
+          workspaceOwnerId: ownerId,
+          canWrite: actor.can_write !== false,
+          isWorkspaceOwner: actor.user_id === ownerId || actor.role === "owner" || actor.role === "admin",
+          taskScope: actor.task_scope || (actor.role === "admin" || actor.role === "owner" ? "all" : "assigned"),
+          canFinalizeTasks: Boolean(actor.can_finalize_tasks || actor.role === "admin" || actor.role === "owner"),
+          personId: actorPerson?.id || null,
+        }
+      : clientContext?.actor || null;
+
+    const tasks = (tasksResult.data || []).map(taskContextRow);
+    const visibleTasks = verifiedActor?.taskScope === "assigned"
+      ? actorPerson
+        ? tasks.filter((task) => task.assigneeId === actorPerson.id)
+        : []
+      : tasks;
+    const ranked = rankContextTasks(visibleTasks, { message: latestMessage, focus, actorPersonId: actorPerson?.id });
+    const open = ranked.filter((task) => !["done", "skipped"].includes(task.status));
+    const today = String(clientContext?.today || new Date().toISOString().slice(0, 10));
+    const datePart = (value) => value ? String(value).slice(0, 10) : null;
+    const tomorrowDate = new Date(`${today}T12:00:00Z`);
+    tomorrowDate.setUTCDate(tomorrowDate.getUTCDate() + 1);
+    const tomorrow = tomorrowDate.toISOString().slice(0, 10);
+    const goals = (goalsResult.data || []).map((goal) => {
+      const linked = tasks.filter((task) => task.goalId === goal.id);
+      const included = linked.filter((task) => task.contributesToGoal !== false && task.status !== "skipped");
+      const completed = included.filter((task) => task.status === "done").length;
+      const blocked = included.filter((task) => task.status === "blocked").length;
+      const skipped = linked.filter((task) => task.contributesToGoal !== false && task.status === "skipped").length;
+      const excluded = linked.filter((task) => task.contributesToGoal === false).length;
+      const progressMode = goal.progress_mode || (goal.target_value == null ? "task" : "metric");
+      const currentValue = Number(goal.effective_current_value ?? (progressMode === "task" ? completed : goal.current_value) ?? 0);
+      const rawTarget = goal.effective_target_value ?? (progressMode === "task" && goal.target_value == null ? included.length : goal.target_value);
+      const targetValue = rawTarget == null ? null : Number(rawTarget);
+      const derivedProgress = targetValue && targetValue > 0 ? Math.min(100, Math.max(0, Math.round((currentValue / targetValue) * 100))) : 0;
+      const progress = Number(goal.effective_progress ?? derivedProgress);
+      const health = goal.rollup_health || (goal.status === "completed" ? "completed" : progressMode === "task" && progress >= 100 && targetValue ? "ready" : blocked ? "blocked" : included.length ? "in_progress" : "empty");
+      return {
+        id: goal.id,
+        title: goal.title,
+        area: goal.area?.kind === "personal" ? "Personal" : "Work",
+        streamId: goal.stream_id || null,
+        projectId: goal.project_id || null,
+        metric: goal.metric || null,
+        currentValue,
+        targetValue,
+        targetDate: goal.target_date || null,
+        progress,
+        status: goal.status || "active",
+        progressMode,
+        rollup: {
+          included: Number(goal.task_included_count ?? included.length),
+          completed: Number(goal.task_completed_count ?? completed),
+          blocked: Number(goal.task_blocked_count ?? blocked),
+          skipped: Number(goal.task_skipped_count ?? skipped),
+          excluded: Number(goal.task_excluded_count ?? excluded),
+          health,
+        },
+      };
+    });
+
+    let focusedGoalPlan = null;
+    if (focus?.kind === "goal") {
+      const planResult = await supabase.from("goal_plans").select("goal_id,content_md").eq("owner_id", ownerId).eq("goal_id", focus.id).maybeSingle();
+      if (!planResult.error && planResult.data) focusedGoalPlan = { goalId: planResult.data.goal_id, contentMd: planResult.data.content_md };
+    }
+    let focusedStreamKnowledge = null;
+    const streamId = focus?.kind === "stream" ? focus.id : focus?.streamId;
+    if (streamId) {
+      const knowledgeResult = await supabase.from("stream_knowledge").select("stream_id,title,summary,body_md,version,updated_at").eq("owner_id", ownerId).eq("stream_id", streamId).maybeSingle();
+      if (!knowledgeResult.error) focusedStreamKnowledge = knowledgeResult.data || null;
+    }
+
+    const context = {
+      contextVersion: 2,
+      surface,
+      today,
+      timeZone: clientContext?.timeZone || "Asia/Kolkata",
+      timezoneOffsetMinutes: clientContext?.timezoneOffsetMinutes,
+      actor: verifiedActor,
+      conversation: conversation
+        ? {
+            id: conversation.id || null,
+            summary: conversation.summary || null,
+            lastDrafts: conversation.lastDrafts || null,
+            recentTurnCount: Number(conversation.recentTurnCount || 0),
+          }
+        : null,
+      focusedReference: focus,
+      sourceStatus: { tasksLoaded: true, streamsLoaded: true, projectsLoaded: true, goalsLoaded: true, peopleLoaded: true, snapshotAt },
+      taskSummary: {
+        total: visibleTasks.length,
+        open: open.length,
+        dueToday: open.filter((task) => datePart(task.dueAt) === today).length,
+        overdue: open.filter((task) => datePart(task.dueAt) && datePart(task.dueAt) < today).length,
+        blocked: open.filter((task) => task.status === "blocked").length,
+        completed: visibleTasks.filter((task) => task.status === "done").length,
+      },
+      streams: (streamsResult.data || []).map((stream) => ({ id: stream.id, name: stream.name, areaKind: stream.area?.kind || null })),
+      projects: (projectsResult.data || []).map((project) => ({ id: project.id, name: project.name, streamId: project.stream_id, objective: project.objective, currentFocus: project.current_focus, health: project.health, targetDate: project.target_date })),
+      goals,
+      people,
+      vocabulary,
+      tasks: ranked.slice(0, 25),
+      todayTasks: open.filter((task) => datePart(task.dueAt) === today).slice(0, 10),
+      tomorrowTasks: open.filter((task) => datePart(task.dueAt) === tomorrow).slice(0, 10),
+      focusedTasks: focus ? ranked.filter((task) =>
+        (focus.kind === "task" && task.id === focus.id) ||
+        (focus.kind === "stream" && task.streamId === focus.id) ||
+        (focus.kind === "project" && task.projectId === focus.id) ||
+        (focus.kind === "goal" && task.goalId === focus.id) ||
+        (focus.kind === "person" && task.assigneeId === focus.id),
+      ).slice(0, 20) : [],
+      focusedGoals: focus ? goals.filter((goal) =>
+        (focus.kind === "goal" && goal.id === focus.id) ||
+        (focus.kind === "stream" && goal.streamId === focus.id) ||
+        (focus.kind === "project" && goal.projectId === focus.id),
+      ) : [],
+      focusedGoalPlan,
+      focusedStreamKnowledge,
+    };
+    return { context, meta: { requestId, contextVersion: 2, snapshotAt, surface, source: "supabase", focusedReference: focus, warnings } };
+  } catch (error) {
+    warnings.push(error instanceof Error ? error.message : "Authoritative context failed.");
+    console.warn(JSON.stringify({ event: "brain_context_fallback", requestId, surface, warnings }));
+    return {
+      context: { ...clientContext, contextVersion: 2, surface },
+      meta: { requestId, contextVersion: 2, snapshotAt, surface, source: "client-fallback", warnings },
+    };
+  }
+}
+
+async function handleAiChat(body, actor = null, onPhase = () => {}, signal) {
   const messages = toAnthropicMessages(body.messages);
   if (messages.length === 0) throw new Error("No message to respond to.");
+  onPhase("syncing_context", "Syncing current workspace context…");
+  const resolved = await authoritativeBrainContext(body.context, messages, actor, body.surface || "chat", body.conversation || null);
+  const context = resolved.context;
   const latestMessage = messages[messages.length - 1]?.content || "";
-  const hints = buildChatHints(latestMessage, body.context);
+  onPhase("resolving_references", "Relating names, tasks, and recent conversation…");
+  const hints = buildChatHints(latestMessage, context);
   // Heuristics are demoted to hints: the model decides + phrases (no canned replies).
+  onPhase("thinking", "Brain is thinking through the request…");
   const input = await runForcedTool({
     model: CHAT_MODEL,
-    system: systemWithHints(CHAT_SYSTEM, body.context, hints),
+    system: systemWithHints(CHAT_SYSTEM, context, hints),
     messages,
     tool: ORBIT_RESPOND_TOOL,
+    signal,
   });
-  const fallbackTaskRaw = fallbackTaskDraft(latestMessage, body.context);
+  const fallbackTaskRaw = fallbackTaskDraft(latestMessage, context);
   const fallbackTask = fallbackTaskRaw
-    ? normalizeTaskAssignment(fallbackTaskRaw, body.context, { defaultToActor: true })
+    ? normalizeTaskAssignment(fallbackTaskRaw, context, { defaultToActor: true })
     : null;
-  const taskDrafts = normalizeScopedDrafts(input.task_drafts ?? [], body.context, { allowGoalId: true })
-    .map((draft) => normalizeTaskAssignment(draft, body.context, { defaultToActor: true }));
-  const taskUpdateDrafts = normalizeTaskUpdateDrafts(input.task_update_drafts ?? [], body.context, hints);
+  const taskDrafts = normalizeScopedDrafts(input.task_drafts ?? [], context, { allowGoalId: true })
+    .map((draft) => normalizeTaskAssignment(draft, context, { defaultToActor: true }));
+  const taskUpdateDrafts = normalizeTaskUpdateDrafts(input.task_update_drafts ?? [], context, hints);
   const workoutDrafts = input.workout_drafts ?? [];
   const rawGoalDrafts = input.goal_drafts ?? [];
-  const goalDrafts = normalizeScopedDrafts(rawGoalDrafts, body.context)
-    .filter((draft) => !findGoalDuplicate(draft?.title, body.context));
-  const goalUpdateDrafts = normalizeGoalUpdateDrafts(input.goal_update_drafts ?? [], body.context);
-  const goalPlanDrafts = normalizeGoalPlanDrafts(input.goal_plan_drafts ?? [], body.context);
-  const goalDeleteDrafts = normalizeGoalDeleteDrafts(input.goal_delete_drafts ?? [], body.context);
+  const goalDrafts = normalizeScopedDrafts(rawGoalDrafts, context)
+    .filter((draft) => !findGoalDuplicate(draft?.title, context));
+  const goalUpdateDrafts = normalizeGoalUpdateDrafts(input.goal_update_drafts ?? [], context);
+  const goalPlanDrafts = normalizeGoalPlanDrafts(input.goal_plan_drafts ?? [], context);
+  const goalDeleteDrafts = normalizeGoalDeleteDrafts(input.goal_delete_drafts ?? [], context);
   const rescheduleDrafts = input.reschedule_drafts ?? [];
+  onPhase("validating_actions", "Validating suggested actions against TripzOS…");
   const drafts = {
     tasks: taskDrafts.length || !fallbackTask ? taskDrafts : [fallbackTask],
     taskUpdates: taskUpdateDrafts,
@@ -3530,6 +4357,7 @@ async function handleAiChat(body) {
   return {
     reply: safeDraftReply(input.reply || "", drafts, !!fallbackTask, rawGoalDrafts.length > goalDrafts.length),
     drafts,
+    contextMeta: resolved.meta,
   };
 }
 
@@ -3624,21 +4452,30 @@ function normalizeScopedDrafts(drafts, context, options = {}) {
   });
 }
 
-function normalizePersonName(value) {
-  return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-}
-
 function peopleFromContext(context) {
   return Array.isArray(context?.people) ? context.people.filter((person) => person?.id && person?.name) : [];
 }
 
 function findPersonByName(name, context) {
-  const wanted = normalizePersonName(name);
-  if (!wanted) return null;
-  return peopleFromContext(context).find((person) => {
-    const candidate = normalizePersonName(person.name);
-    return candidate === wanted || candidate.includes(wanted) || wanted.includes(candidate);
-  }) ?? null;
+  return resolveUniqueEntity(name, peopleFromContext(context));
+}
+
+function taskRowsFromContext(context) {
+  const candidates = [
+    ...(Array.isArray(context?.tasks) ? context.tasks : []),
+    ...(Array.isArray(context?.focusedTasks) ? context.focusedTasks : []),
+    ...(Array.isArray(context?.todayTasks) ? context.todayTasks : []),
+    ...(Array.isArray(context?.tomorrowTasks) ? context.tomorrowTasks : []),
+    // Temporary v1 compatibility while older callers are phased out.
+    ...(Array.isArray(context?.openTasks) ? context.openTasks : []),
+    ...(Array.isArray(context?.recentTasks) ? context.recentTasks : []),
+    ...(Array.isArray(context?.myTasks) ? context.myTasks : []),
+  ];
+  const byId = new Map();
+  for (const task of candidates) {
+    if (task?.id && !byId.has(task.id)) byId.set(task.id, task);
+  }
+  return [...byId.values()];
 }
 
 function normalizeTaskAssignment(draft, context, options = {}) {
@@ -3676,10 +4513,7 @@ function normalizeTaskAssignment(draft, context, options = {}) {
 }
 
 function normalizeTaskUpdateDrafts(drafts, context, hints) {
-  const tasks = [
-    ...(Array.isArray(context?.openTasks) ? context.openTasks : []),
-    ...(Array.isArray(context?.recentTasks) ? context.recentTasks : []),
-  ];
+  const tasks = taskRowsFromContext(context);
   const byId = new Map();
   for (const task of tasks) {
     if (task?.id) byId.set(task.id, task);
@@ -3832,16 +4666,7 @@ function parseTargetTime(message) {
 }
 
 function findReferencedTask(message, context) {
-  const tasks = [
-    ...(Array.isArray(context?.openTasks) ? context.openTasks : []),
-    ...(Array.isArray(context?.recentTasks) ? context.recentTasks : []),
-  ];
-  const seen = new Set();
-  const uniqueTasks = tasks.filter((task) => {
-    if (!task?.id || seen.has(task.id)) return false;
-    seen.add(task.id);
-    return true;
-  });
+  const uniqueTasks = taskRowsFromContext(context);
   const messageTokens = tokenizeForDuplicate(message);
   const normalizedMessage = normalizeForDuplicate(message);
   let best = null;
@@ -3918,14 +4743,26 @@ function writeDraftTool(writer, toolName, input) {
   writer.write({ type: "tool-output-available", toolCallId, output: input });
 }
 
-async function aiSdkRoute(req, res) {
+async function aiSdkRoute(req, res, actor = null) {
   if (!authorized(req)) return send(res, 401, { error: "Unauthorized" });
+  const requestAbort = new AbortController();
+  const abortDisconnectedRequest = () => {
+    if (!res.writableEnded) requestAbort.abort();
+  };
+  res.once("close", abortDisconnectedRequest);
   try {
     const body = await json(req);
     const uiMessages = Array.isArray(body.messages) ? body.messages : [];
     const stream = createUIMessageStream({
       originalMessages: uiMessages,
       async execute({ writer }) {
+        writer.write({ type: "start" });
+        const writePhase = (phase, label) => writer.write({
+          type: "data-brain-status",
+          data: { phase, label, at: now() },
+          transient: true,
+        });
+        writePhase("loading_conversation", "Loading recent conversation…");
         const agentReference = body.context?.focusedReference?.kind === "person" && body.context?.focusedReference?.agentKey
           ? body.context.focusedReference
           : null;
@@ -3934,22 +4771,61 @@ async function aiSdkRoute(req, res) {
         // native function calling. handleAiChat returns { reply, drafts }; we
         // stream the reply text and synthesize a tool part per draft, which the
         // client's makeAssistantToolUI cards render.
-        const chatTurns = uiMessagesToChatTurns(uiMessages);
-        const { reply, drafts } = agentReference
-          ? {
-              ...(await runOpenClawAgentChat({
+        const clientTurns = uiMessagesToChatTurns(uiMessages);
+        let conversationBundle;
+        try {
+          conversationBundle = await getBrainConversation(actor, body.context, body.surface || "chat", { create: true, limit: 60 });
+          const latestUserMessage = [...uiMessages].reverse().find((message) => message?.role === "user" && textFromUiMessage(message).trim());
+          if (latestUserMessage) {
+            await persistBrainMessage(conversationBundle, actor, {
+              clientMessageId: latestUserMessage.id || null,
+              role: "user",
+              content: textFromUiMessage(latestUserMessage),
+              status: "completed",
+            });
+          }
+        } catch (error) {
+          console.warn(JSON.stringify({ event: "brain_conversation_load_failed", error: error instanceof Error ? error.message : "unknown" }));
+          conversationBundle = { available: false, conversation: null, messages: [], summary: null, lastDrafts: null, warning: "Conversation storage is temporarily unavailable; using this device's history." };
+        }
+        const chatTurns = mergeConversationTurns(conversationBundle.messages, clientTurns);
+        const conversationMemory = {
+          id: conversationBundle.conversation?.id || null,
+          summary: conversationBundle.summary,
+          lastDrafts: conversationBundle.lastDrafts,
+          recentTurnCount: conversationBundle.messages.length,
+        };
+        writePhase("syncing_context", "Syncing current workspace context…");
+        const agentResolved = agentReference
+          ? await authoritativeBrainContext(body.context, chatTurns, actor, "person_agent", conversationMemory)
+          : null;
+        let result;
+        if (agentReference) {
+          writePhase("thinking", `Connecting with ${agentReference.name || "the assigned agent"}…`);
+          result = {
+            ...(await runOpenClawAgentChat({
                 agentKey: agentReference.agentKey,
                 agentName: agentReference.name,
                 messages: chatTurns,
-                context: body.context,
-              })),
-              drafts: {},
-            }
-          : await handleAiChat({
+                context: agentResolved.context,
+                signal: requestAbort.signal,
+            })),
+            drafts: {},
+            contextMeta: agentResolved.meta,
+          };
+        } else {
+          result = await handleAiChat({
               messages: chatTurns,
               context: body.context,
-            });
-        writer.write({ type: "start" });
+              surface: body.surface || "chat",
+              conversation: conversationMemory,
+          }, actor, writePhase, requestAbort.signal);
+        }
+        const { reply, drafts, contextMeta } = result;
+        if (conversationBundle.warning) {
+          contextMeta.warnings = [...new Set([...(contextMeta.warnings || []), conversationBundle.warning])];
+        }
+        writer.write({ type: "data-context-meta", data: contextMeta, transient: true });
         const textId = randomUUID();
         writer.write({ type: "text-start", id: textId });
         for (const chunk of replyChunks(reply)) writer.write({ type: "text-delta", id: textId, delta: chunk });
@@ -3962,6 +4838,31 @@ async function aiSdkRoute(req, res) {
         for (const d of drafts.goalPlans ?? []) writeDraftTool(writer, "update_goal_plan_draft", d);
         for (const d of drafts.goalDeletes ?? []) writeDraftTool(writer, "delete_goal_draft", d);
         for (const d of drafts.reschedules ?? []) writeDraftTool(writer, "propose_reschedule", d);
+        writePhase("saving_conversation", "Saving this conversation…");
+        try {
+          await persistBrainMessage(conversationBundle, actor, {
+            clientMessageId: randomUUID(),
+            role: "assistant",
+            content: reply,
+            parts: { drafts },
+            requestId: contextMeta.requestId,
+            contextMeta,
+            status: "completed",
+          });
+          await refreshBrainConversationSummary(conversationBundle, actor);
+        } catch (error) {
+          console.warn(JSON.stringify({ event: "brain_conversation_save_failed", requestId: contextMeta.requestId, error: error instanceof Error ? error.message : "unknown" }));
+        }
+        writer.write({
+          type: "data-conversation-meta",
+          data: {
+            persisted: Boolean(conversationBundle.available && conversationBundle.conversation),
+            conversationId: conversationBundle.conversation?.id || null,
+            warning: conversationBundle.warning || null,
+          },
+          transient: true,
+        });
+        writePhase("complete", "Response ready");
         writer.write({ type: "finish" });
       },
       onError(error) {
@@ -3977,6 +4878,8 @@ async function aiSdkRoute(req, res) {
       stream,
     });
   } catch (error) {
+    res.off("close", abortDisconnectedRequest);
+    if (requestAbort.signal.aborted) return;
     if (error instanceof AiUnavailableError) {
       return send(res, 503, { error: "AI unavailable. Configure OpenClaw Gateway or ANTHROPIC_API_KEY on the Brain server.", ai: false });
     }
@@ -4019,7 +4922,7 @@ function tokenizeForDuplicate(value) {
 function findRecentDuplicate(message, context) {
   const messageTokens = tokenizeForDuplicate(message);
   if (messageTokens.size < 2) return null;
-  const tasks = Array.isArray(context?.recentTasks) ? context.recentTasks : [];
+  const tasks = taskRowsFromContext(context);
   let best = null;
   const normalizedMessage = normalizeForDuplicate(message);
   for (const task of tasks) {
@@ -4069,31 +4972,34 @@ function normalizeForDuplicate(value) {
     .trim();
 }
 
-async function handleBrief(body) {
+async function handleBrief(body, actor = null) {
+  const resolved = await authoritativeBrainContext(body.context, [], actor, body.surface || "daily_brief");
   const summary = await runText({
     model: BRIEF_MODEL,
-    system: systemWithContext(BRIEF_SYSTEM, body.context),
+    system: systemWithContext(BRIEF_SYSTEM, resolved.context),
     messages: [{ role: "user", content: "Write today's briefing." }],
     maxTokens: 400,
   });
-  return { summary };
+  return { summary, contextMeta: resolved.meta };
 }
 
-async function handleWeeklyReview(body) {
+async function handleWeeklyReview(body, actor = null) {
+  const resolved = await authoritativeBrainContext(body.context, [], actor, body.surface || "weekly_review");
   const input = await runForcedTool({
     model: BRIEF_MODEL,
-    system: systemWithContext(REVIEW_SYSTEM, body.context),
+    system: systemWithContext(REVIEW_SYSTEM, resolved.context),
     messages: [{ role: "user", content: "Prepare this week's review." }],
     tool: ORBIT_REVIEW_TOOL,
     maxTokens: 900,
   });
-  return { summary: input.summary || "", recommendations: input.recommendations ?? [] };
+  return { summary: input.summary || "", recommendations: input.recommendations ?? [], contextMeta: resolved.meta };
 }
 
-async function handleReschedule(body) {
+async function handleReschedule(body, actor = null) {
+  const resolved = await authoritativeBrainContext(body.context, [{ role: "user", content: body.reason || "" }], actor, body.surface || "reschedule");
   const input = await runForcedTool({
     model: CHAT_MODEL,
-    system: systemWithContext(RESCHEDULE_SYSTEM, body.context),
+    system: systemWithContext(RESCHEDULE_SYSTEM, resolved.context),
     messages: [
       {
         role: "user",
@@ -4113,19 +5019,20 @@ async function handleReschedule(body) {
           ...input.taskPatch,
           taskId: input.taskPatch.taskId || body.task?.id || null,
           dueAt: input.taskPatch.dueAt ?? input.dueAt ?? null,
-        }, body.context)
+        }, resolved.context)
       : input.dueAt
         ? { taskId: body.task?.id || null, dueAt: input.dueAt }
         : null,
+    contextMeta: resolved.meta,
   };
 }
 
 /** Wrap an AI handler with auth + uniform error mapping. */
-async function aiRoute(req, res, handler) {
+async function aiRoute(req, res, handler, actor = null) {
   if (!authorized(req)) return send(res, 401, { error: "Unauthorized" });
   try {
     const body = await json(req);
-    return send(res, 200, await handler(body));
+    return send(res, 200, await handler(body, actor));
   } catch (error) {
     if (error instanceof AiUnavailableError) {
       return send(res, 503, { error: "AI unavailable. Configure OpenClaw Gateway or ANTHROPIC_API_KEY on the Brain server.", ai: false });
@@ -4162,7 +5069,7 @@ async function handleMcp(body, actor = { name: "local-dev", role: "admin" }) {
       protocolVersion,
       capabilities: { tools: {}, resources: {} },
       serverInfo: { name: "orbit-brain", version: "0.1.0" },
-      instructions: `Retrieve context before planning. Use audited mutation tools for task changes. Authenticated as ${actor.name} (${actor.role}).`,
+      instructions: `Call brain_get_tool_guide to understand the permission-filtered TripzOS tool catalog. Retrieve authoritative context before planning, never invent record IDs, and use audited mutation tools for changes. Authenticated as ${actor.name} (${actor.role}).`,
     });
   }
   if (body.method === "notifications/initialized") return null;
@@ -4204,33 +5111,73 @@ const server = createServer(async (req, res) => {
     if (!originAllowed(req)) return send(res, 403, { error: "Origin not allowed" });
     const auth = authContext(req);
     if (!auth.ok) return send(res, 401, { error: "Unauthorized" });
+    let requestActor;
+    try {
+      requestActor = await verifiedRequestActor(req, auth.actor);
+    } catch (error) {
+      if (/invalid tripzos user session/i.test(error instanceof Error ? error.message : "")) {
+        return send(res, 401, { error: "Unauthorized" });
+      }
+      throw error;
+    }
     if (req.method === "GET" && url.pathname === "/api/tasks") return send(res, 200, { tasks: await repo.listTasks() });
-    if (req.method === "POST" && url.pathname === "/api/tasks") return send(res, 201, { task: await repo.createTask(await json(req), "external_api", auth.actor) });
+    if (req.method === "POST" && url.pathname === "/api/tasks") return send(res, 201, { task: await repo.createTask(await json(req), "external_api", requestActor) });
     if (req.method === "POST" && url.pathname === "/api/brain/context") {
       const body = await json(req);
       return send(res, 200, await repo.context(body.query || "", body.depth));
     }
     if (req.method === "POST" && url.pathname === "/api/brain/chat") {
       const body = await json(req);
-      return send(res, 200, await repo.capture(body.message || "", body.source_channel || "pwa_chat", auth.actor));
+      return send(res, 200, await repo.capture(body.message || "", body.source_channel || "pwa_chat", requestActor));
     }
     if (req.method === "POST" && url.pathname === "/api/brain/voice/transcribe") {
-      return send(res, 200, await handleVoiceTranscription(req));
+      return send(res, 200, await handleVoiceTranscription(req, requestActor));
     }
     if (req.method === "POST" && url.pathname === "/api/brain/voice/speech") {
       return sendBinary(res, 200, await handleVoiceSpeech(await json(req)), "audio/wav");
     }
+    if (req.method === "POST" && url.pathname === "/api/brain/context-snapshot") {
+      const body = await json(req);
+      const messages = body.message ? [{ role: "user", content: String(body.message) }] : [];
+      return send(res, 200, await authoritativeBrainContext(body.context || {}, messages, requestActor, body.surface || "context_debug"));
+    }
+    if (req.method === "POST" && url.pathname === "/api/brain/conversations/load") {
+      const body = await json(req);
+      const bundle = await getBrainConversation(requestActor, body.context || {}, body.surface || "chat", {
+        create: false,
+        limit: Math.min(100, Math.max(1, Number(body.limit) || 60)),
+      });
+      return send(res, 200, {
+        storage: bundle.available ? "supabase" : "device",
+        persisted: Boolean(bundle.available && bundle.conversation),
+        conversation: bundle.conversation
+          ? {
+              id: bundle.conversation.id,
+              title: bundle.conversation.title,
+              summary: bundle.summary,
+              updatedAt: bundle.conversation.updated_at,
+              scopeKey: bundle.conversation.scope_key,
+            }
+          : null,
+        messages: conversationUiMessages(bundle),
+        warning: bundle.warning,
+      });
+    }
+    if (req.method === "POST" && url.pathname === "/api/brain/conversations/reset") {
+      const body = await json(req);
+      return send(res, 200, await resetBrainConversation(requestActor, body.context || {}, body.surface || "chat"));
+    }
     // --- Brain AI (Phase 6C): Claude-backed structured drafts ---------------
-    if (req.method === "POST" && url.pathname === "/api/brain/ai-sdk-chat") return aiSdkRoute(req, res);
-    if (req.method === "POST" && url.pathname === "/api/brain/ai-chat") return aiRoute(req, res, handleAiChat);
-    if (req.method === "POST" && url.pathname === "/api/brain/brief") return aiRoute(req, res, handleBrief);
-    if (req.method === "POST" && url.pathname === "/api/brain/weekly-review") return aiRoute(req, res, handleWeeklyReview);
-    if (req.method === "POST" && url.pathname === "/api/brain/reschedule") return aiRoute(req, res, handleReschedule);
+    if (req.method === "POST" && url.pathname === "/api/brain/ai-sdk-chat") return aiSdkRoute(req, res, requestActor);
+    if (req.method === "POST" && url.pathname === "/api/brain/ai-chat") return aiRoute(req, res, handleAiChat, requestActor);
+    if (req.method === "POST" && url.pathname === "/api/brain/brief") return aiRoute(req, res, handleBrief, requestActor);
+    if (req.method === "POST" && url.pathname === "/api/brain/weekly-review") return aiRoute(req, res, handleWeeklyReview, requestActor);
+    if (req.method === "POST" && url.pathname === "/api/brain/reschedule") return aiRoute(req, res, handleReschedule, requestActor);
     if (req.method === "GET" && url.pathname === "/api/workspace/proposals") {
       return send(res, 200, { proposals: await repo.workspaceGetProposals(url.searchParams.get("status") || undefined) });
     }
     if (req.method === "POST" && url.pathname === "/api/workspace/proposals") {
-      return send(res, 201, { proposal: await repo.workspaceCreateProposal(await json(req), "external_api", auth.actor) });
+      return send(res, 201, { proposal: await repo.workspaceCreateProposal(await json(req), "external_api", requestActor) });
     }
     const workspaceMatch = url.pathname.match(/^\/api\/workspace\/proposals\/([^/]+)$/);
     if (req.method === "GET" && workspaceMatch) {
@@ -4238,25 +5185,25 @@ const server = createServer(async (req, res) => {
       return proposal ? send(res, 200, { proposal }) : send(res, 404, { error: "Workspace proposal not found" });
     }
     if (req.method === "PATCH" && workspaceMatch) {
-      const proposal = await repo.workspaceUpdateProposal(workspaceMatch[1], await json(req), "external_api", auth.actor);
+      const proposal = await repo.workspaceUpdateProposal(workspaceMatch[1], await json(req), "external_api", requestActor);
       return proposal ? send(res, 200, { proposal }) : send(res, 404, { error: "Workspace proposal not found" });
     }
     const workspaceCommentMatch = url.pathname.match(/^\/api\/workspace\/proposals\/([^/]+)\/comments$/);
     if (req.method === "POST" && workspaceCommentMatch) {
       const body = await json(req);
-      const proposal = await repo.workspaceAddComment(workspaceCommentMatch[1], body.body, body.author_agent_key, "external_api", auth.actor);
+      const proposal = await repo.workspaceAddComment(workspaceCommentMatch[1], body.body, body.author_agent_key, "external_api", requestActor);
       return proposal ? send(res, 201, { proposal }) : send(res, 404, { error: "Workspace proposal not found" });
     }
     const workspaceStatusMatch = url.pathname.match(/^\/api\/workspace\/proposals\/([^/]+)\/status$/);
     if (req.method === "POST" && workspaceStatusMatch) {
       const body = await json(req);
-      const proposal = await repo.workspaceSetStatus(workspaceStatusMatch[1], body.status, body.note, "external_api", auth.actor);
+      const proposal = await repo.workspaceSetStatus(workspaceStatusMatch[1], body.status, body.note, "external_api", requestActor);
       return proposal ? send(res, 200, { proposal }) : send(res, 404, { error: "Workspace proposal not found" });
     }
     const workspaceConvertMatch = url.pathname.match(/^\/api\/workspace\/proposals\/([^/]+)\/convert$/);
     if (req.method === "POST" && workspaceConvertMatch) {
       const body = await json(req);
-      const result = await repo.workspaceConvertItems(workspaceConvertMatch[1], body.item_ids || [], "external_api", auth.actor);
+      const result = await repo.workspaceConvertItems(workspaceConvertMatch[1], body.item_ids || [], "external_api", requestActor);
       return result ? send(res, 200, result) : send(res, 404, { error: "Workspace proposal not found" });
     }
     if (req.method === "POST" && url.pathname === "/api/proposals") return send(res, 201, { proposal: await repo.createProposal(await json(req)) });
@@ -4267,7 +5214,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "PATCH" && taskMatch) {
       const body = await json(req);
-      const task = await repo.updateTask(taskMatch[1], body, body.note, "external_api", auth.actor);
+      const task = await repo.updateTask(taskMatch[1], body, body.note, "external_api", requestActor);
       return task ? send(res, 200, { task }) : send(res, 404, { error: "Task not found" });
     }
     if (req.method === "DELETE" && taskMatch) {
@@ -4282,7 +5229,7 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === "/mcp" && req.method === "GET") return send(res, 405, { error: "SSE stream not supported. Use Streamable HTTP POST." });
     if (url.pathname === "/mcp" && req.method === "POST") {
-      const reply = await handleMcp(await json(req), auth.actor);
+      const reply = await handleMcp(await json(req), requestActor);
       return reply ? send(res, 200, reply) : sendEmpty(res, 202);
     }
     return send(res, 404, { error: "Not found" });

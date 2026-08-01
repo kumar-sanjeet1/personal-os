@@ -136,9 +136,52 @@ export type AssistantDrafts = {
 export type AssistantReply = {
   reply: string;
   drafts: AssistantDrafts;
+  contextMeta?: {
+    requestId: string;
+    contextVersion: number;
+    snapshotAt: string;
+    surface: string;
+    source: string;
+    warnings: string[];
+  };
 };
 
-export type OrbitChatMessage = UIMessage<unknown, { drafts: AssistantDrafts }>;
+export type BrainResponsePhase = {
+  phase: "connecting" | "loading_conversation" | "syncing_context" | "resolving_references" | "thinking" | "validating_actions" | "saving_conversation" | "complete";
+  label: string;
+  at?: string;
+};
+
+export type BrainConversationMeta = {
+  persisted: boolean;
+  conversationId: string | null;
+  warning?: string | null;
+};
+
+export type BrainContextMeta = NonNullable<AssistantReply["contextMeta"]>;
+
+export type OrbitChatData = {
+  drafts: AssistantDrafts;
+  "brain-status": BrainResponsePhase;
+  "context-meta": BrainContextMeta;
+  "conversation-meta": BrainConversationMeta;
+};
+
+export type OrbitChatMessage = UIMessage<unknown, OrbitChatData>;
+
+export type BrainConversationLoad = {
+  storage: "supabase" | "device";
+  persisted: boolean;
+  conversation: {
+    id: string;
+    title: string | null;
+    summary: string | null;
+    updatedAt: string;
+    scopeKey: string;
+  } | null;
+  messages: OrbitChatMessage[];
+  warning: string | null;
+};
 
 /** Context the PWA assembles and sends so the model maps names → real ids. */
 export type BrainContext = {
@@ -152,6 +195,8 @@ export type BrainContext = {
     workspaceOwnerId: string | null;
     canWrite: boolean;
     isWorkspaceOwner: boolean;
+    taskScope?: "assigned" | "all";
+    canFinalizeTasks?: boolean;
   };
   focusedReference?: AssistantReference | null;
   sourceStatus?: {
@@ -180,6 +225,18 @@ export type BrainContext = {
     metric?: string | null;
     targetValue?: number | null;
     targetDate?: string | null;
+    currentValue?: number | null;
+    progress?: number;
+    status?: "active" | "completed";
+    progressMode?: "metric" | "task";
+    rollup?: {
+      included: number;
+      completed: number;
+      blocked: number;
+      skipped: number;
+      excluded: number;
+      health: string;
+    };
   }[];
   people: {
     id: string;

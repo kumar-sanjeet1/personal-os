@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { createGoal, deleteGoal, fetchGoals, updateGoal, type GoalUpdatePayload } from "@/data/goals";
+import { createGoal, deleteGoal, fetchGoals, setGoalLifecycle, updateGoal, type GoalUpdatePayload } from "@/data/goals";
 import { upsertGoalPlan } from "@/data/goalPlans";
 import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
 import type { GoalCapturePayload } from "@/types/forms";
@@ -70,6 +70,28 @@ export function useDeleteGoal() {
       qc.invalidateQueries({ queryKey: ["goalPlan"] });
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["projects"] });
+    },
+  });
+}
+
+export function useSetGoalLifecycle() {
+  const qc = useQueryClient();
+  const session = useWorkspaceOwnerId();
+
+  return useMutation({
+    mutationFn: ({ goalId, status }: { goalId: string; status: "active" | "completed" }) => {
+      if (!session.ownerId || !session.currentUserId) throw new Error("You must be signed in.");
+      if (session.ownerId !== session.currentUserId) throw new Error("Only the workspace owner can change goal lifecycle.");
+      return setGoalLifecycle(
+        session.ownerId,
+        { userId: session.currentUserId, name: session.displayName, role: session.role },
+        goalId,
+        status,
+      );
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["goals"] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
 }

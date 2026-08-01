@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { MarkdownText } from "@/features/assistant/markdown-text";
 import { synthesizeVoice, transcribeVoice } from "@/lib/brain";
+import type { BrainResponsePhase } from "@/types/assistant";
 
 const SUGGESTIONS = [
   "What's due today?",
@@ -21,14 +22,30 @@ const SUGGESTIONS = [
 ];
 
 /** Headless assistant-ui Thread, styled with Orbit's Tailwind tokens. */
-export function Thread() {
+export function Thread({
+  responseStatus,
+  shortcuts,
+  placeholder,
+  conversationWarning,
+}: {
+  responseStatus: BrainResponsePhase | null;
+  shortcuts: string[];
+  placeholder: string;
+  conversationWarning?: string | null;
+}) {
   return (
     <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
       <ThreadPrimitive.Viewport className="relative flex-1 overflow-y-auto px-4 py-4">
+        {conversationWarning && (
+          <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            {conversationWarning}
+          </div>
+        )}
         <ThreadWelcome />
         <ThreadPrimitive.Messages
           components={{ UserMessage, AssistantMessage }}
         />
+        {responseStatus && responseStatus.phase !== "complete" && <BrainResponseStatus status={responseStatus} />}
         <ThreadPrimitive.ScrollToBottom asChild>
           <Button
             variant="outline"
@@ -40,8 +57,26 @@ export function Thread() {
           </Button>
         </ThreadPrimitive.ScrollToBottom>
       </ThreadPrimitive.Viewport>
-      <Composer />
+      <Composer shortcuts={shortcuts} placeholder={placeholder} />
     </ThreadPrimitive.Root>
+  );
+}
+
+function BrainResponseStatus({ status }: { status: BrainResponsePhase }) {
+  const [seconds, setSeconds] = useState(0);
+
+  useEffect(() => {
+    setSeconds(0);
+    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1_000);
+    return () => window.clearInterval(timer);
+  }, [status.phase]);
+
+  return (
+    <div className="mb-4 flex max-w-[92%] items-center gap-2 rounded-2xl border bg-card px-3.5 py-2.5 text-xs text-muted-foreground" role="status" aria-live="polite">
+      <LoaderCircle className="h-4 w-4 shrink-0 animate-spin text-orbit-primary" aria-hidden />
+      <span className="min-w-0 flex-1">{status.label}</span>
+      <span className="shrink-0 tabular-nums text-[10px]">{seconds}s</span>
+    </div>
   );
 }
 
@@ -121,42 +156,87 @@ function AssistantActionBar() {
   );
 }
 
-function Composer() {
+function Composer({ shortcuts, placeholder }: { shortcuts: string[]; placeholder: string }) {
+  const composer = useComposerRuntime();
+  const [voiceCorrection, setVoiceCorrection] = useState<{
+    label: string;
+    previousText: string;
+    rawTranscript: string;
+  } | null>(null);
+
+  function undoVoiceCorrection() {
+    if (!voiceCorrection) return;
+    composer.setText(
+      voiceCorrection.previousText
+        ? `${voiceCorrection.previousText} ${voiceCorrection.rawTranscript}`
+        : voiceCorrection.rawTranscript,
+    );
+    setVoiceCorrection(null);
+  }
+
   return (
-    <ComposerPrimitive.Root className="flex items-end gap-2 border-t bg-card/95 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur">
-      <ComposerPrimitive.Input
-        autoFocus
-        rows={1}
-        placeholder="Describe a task or workout…"
-        className="max-h-32 flex-1 resize-none rounded-2xl border bg-background px-3.5 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
-      />
-      <VoiceInputButton />
-      <ThreadPrimitive.If running={false}>
-        <ComposerPrimitive.Send asChild>
-          <Button type="submit" size="icon" className="shrink-0 rounded-full" aria-label="Send">
-            <Send className="h-4 w-4" />
-          </Button>
-        </ComposerPrimitive.Send>
-      </ThreadPrimitive.If>
-      <ThreadPrimitive.If running>
-        <ComposerPrimitive.Cancel asChild>
-          <Button type="button" size="icon" variant="secondary" className="shrink-0 rounded-full" aria-label="Stop">
-            <Square className="h-4 w-4" />
-          </Button>
-        </ComposerPrimitive.Cancel>
-      </ThreadPrimitive.If>
-    </ComposerPrimitive.Root>
+    <div className="border-t bg-card/95 backdrop-blur">
+      {voiceCorrection && (
+        <div className="flex min-w-0 items-center justify-between gap-2 border-b px-4 py-2 text-xs text-muted-foreground">
+          <span className="min-w-0 truncate">Voice corrected {voiceCorrection.label}</span>
+          <button type="button" onClick={undoVoiceCorrection} className="shrink-0 font-semibold text-orbit-primary hover:underline">Undo</button>
+        </div>
+      )}
+      <div className="flex min-w-0 gap-1.5 overflow-x-auto px-3 pt-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-4">
+        {shortcuts.map((prompt) => {
+          const autoSend = /\?$/.test(prompt) || /^(show|what|summarize)/i.test(prompt);
+          return (
+            <ThreadPrimitive.Suggestion key={prompt} prompt={prompt} method="replace" autoSend={autoSend} asChild>
+              <button
+                type="button"
+                className="h-8 shrink-0 rounded-full border bg-background px-3 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                {prompt.replace(/:\s*$/, "")}
+              </button>
+            </ThreadPrimitive.Suggestion>
+          );
+        })}
+      </div>
+      <ComposerPrimitive.Root className="flex min-w-0 items-end gap-2 px-3 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-4">
+        <ComposerPrimitive.Input
+          autoFocus
+          rows={1}
+          placeholder={placeholder}
+          className="min-w-0 max-h-32 flex-1 resize-none rounded-2xl border bg-background px-3.5 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <VoiceInputButton onCorrection={setVoiceCorrection} />
+        <ThreadPrimitive.If running={false}>
+          <ComposerPrimitive.Send asChild>
+            <Button type="submit" size="icon" className="h-11 w-11 shrink-0 rounded-full" aria-label="Send">
+              <Send className="h-4 w-4" />
+            </Button>
+          </ComposerPrimitive.Send>
+        </ThreadPrimitive.If>
+        <ThreadPrimitive.If running>
+          <ComposerPrimitive.Cancel asChild>
+            <Button type="button" size="icon" variant="secondary" className="h-11 w-11 shrink-0 rounded-full" aria-label="Stop">
+              <Square className="h-4 w-4" />
+            </Button>
+          </ComposerPrimitive.Cancel>
+        </ThreadPrimitive.If>
+      </ComposerPrimitive.Root>
+    </div>
   );
 }
 
 type RecordingState = "idle" | "recording" | "transcribing";
 
-function VoiceInputButton() {
+function VoiceInputButton({
+  onCorrection,
+}: {
+  onCorrection: (value: { label: string; previousText: string; rawTranscript: string } | null) => void;
+}) {
   const composer = useComposerRuntime();
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const timeoutRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+  const startedAtRef = useRef(0);
   const [state, setState] = useState<RecordingState>("idle");
 
   useEffect(() => {
@@ -208,9 +288,21 @@ function VoiceInputButton() {
         setState("transcribing");
         try {
           const audio = new Blob(chunks, { type: recorder.mimeType || mimeType || "audio/webm" });
+          if (Date.now() - startedAtRef.current < 450 || audio.size < 700) {
+            throw new Error("That recording was too short. Hold the mic and speak for a moment.");
+          }
           const transcript = await transcribeVoice(audio);
           const currentText = composer.getState().text.trim();
-          composer.setText(currentText ? `${currentText} ${transcript}` : transcript);
+          composer.setText(currentText ? `${currentText} ${transcript.normalizedTranscript}` : transcript.normalizedTranscript);
+          onCorrection(
+            transcript.corrections.length
+              ? {
+                  label: transcript.corrections.map((item) => `“${item.from}” → “${item.to}”`).join(", "),
+                  previousText: currentText,
+                  rawTranscript: transcript.rawTranscript,
+                }
+              : null,
+          );
           toast.success("Voice added to your message.");
         } catch (error) {
           toast.error(error instanceof Error ? error.message : "Couldn't transcribe the recording.");
@@ -219,6 +311,7 @@ function VoiceInputButton() {
         }
       };
       recorder.start();
+      startedAtRef.current = Date.now();
       setState("recording");
       timeoutRef.current = window.setTimeout(stopRecording, 29_000);
     } catch (error) {
@@ -237,7 +330,7 @@ function VoiceInputButton() {
       type="button"
       size="icon"
       variant={recording ? "destructive" : "outline"}
-      className="shrink-0 rounded-full"
+      className="h-11 w-11 shrink-0 rounded-full"
       aria-label={recording ? "Stop recording" : transcribing ? "Transcribing voice" : "Record voice"}
       aria-pressed={recording}
       title={recording ? "Stop recording" : "Speak your message"}

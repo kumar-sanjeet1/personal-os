@@ -94,7 +94,7 @@ function combineDateTime(dateValue: string, timeValue: string): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-function TaskFieldEditor({ task }: { task: Task }) {
+function TaskFieldEditor({ task, canFinalize }: { task: Task; canFinalize: boolean }) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<Task["status"]>(task.status);
   const [priority, setPriority] = useState<Task["priority"]>(task.priority);
@@ -103,6 +103,7 @@ function TaskFieldEditor({ task }: { task: Task }) {
   const [effort, setEffort] = useState(task.effortMinutes ? String(task.effortMinutes) : "");
   const [projectId, setProjectId] = useState(task.projectId ?? "");
   const [goalId, setGoalId] = useState(task.goalId ?? "");
+  const [contributesToGoal, setContributesToGoal] = useState(task.contributesToGoal ?? true);
   const [assigneeId, setAssigneeId] = useState(task.assigneeId ?? "");
   const updateFields = useUpdateTaskFields();
   const { data: projects } = useProjects();
@@ -117,6 +118,7 @@ function TaskFieldEditor({ task }: { task: Task }) {
     setEffort(task.effortMinutes ? String(task.effortMinutes) : "");
     setProjectId(task.projectId ?? "");
     setGoalId(task.goalId ?? "");
+    setContributesToGoal(task.contributesToGoal ?? true);
     setAssigneeId(task.assigneeId ?? "");
   }, [task]);
 
@@ -134,6 +136,7 @@ function TaskFieldEditor({ task }: { task: Task }) {
           projectId: projectId || null,
           streamId: selectedProject?.streamId ?? task.streamId ?? null,
           goalId: goalId || null,
+          contributesToGoal: goalId ? contributesToGoal : true,
           assigneeId: assigneeId || null,
         },
         note: "Task fields updated from detail sheet.",
@@ -164,10 +167,16 @@ function TaskFieldEditor({ task }: { task: Task }) {
               <option value="progress">In progress</option>
               <option value="review">In review</option>
               <option value="blocked">Blocked</option>
-              <option value="done">Done</option>
-              <option value="skipped">Skipped</option>
+                  {canFinalize && <option value="done">Done</option>}
+                  {canFinalize && <option value="skipped">Skipped</option>}
             </select>
           </label>
+          {goalId && (
+            <label className="flex min-h-10 items-center gap-2 rounded-xl border bg-secondary/30 px-3 text-xs font-medium text-foreground sm:col-span-2">
+              <input type="checkbox" checked={contributesToGoal} onChange={(event) => setContributesToGoal(event.target.checked)} />
+              Count this task toward goal progress
+            </label>
+          )}
           <label className="space-y-1 text-xs font-medium text-muted-foreground">
             Priority
             <select className="h-10 w-full rounded-xl border bg-card px-3 text-sm text-foreground" value={priority} onChange={(event) => setPriority(event.target.value as Task["priority"])}>
@@ -366,7 +375,7 @@ export function TaskDetailSheet() {
     sendBack.isPending ||
     addNote.isPending ||
     createProposal.isPending;
-  const canApproveReview = isOwnerLike(session.role, session.ownerId === session.currentUserId);
+  const canApproveReview = session.canFinalizeTasks || isOwnerLike(session.role, session.ownerId === session.currentUserId);
 
   async function handleStart() {
     if (!task) return;
@@ -553,6 +562,8 @@ export function TaskDetailSheet() {
       <SheetContent
         side="bottom"
         className="h-[88svh] max-h-[88svh] min-h-0 p-0"
+        accessibleTitle={task?.title || "Task details"}
+        accessibleDescription="Review task details and perform an allowed task action."
         hideClose
         swipeToClose
         onSwipeClose={closeSheet}
@@ -649,7 +660,7 @@ export function TaskDetailSheet() {
                   </div>
                 )}
 
-                <TaskFieldEditor task={task} />
+                <TaskFieldEditor task={task} canFinalize={canApproveReview} />
 
                 {task.goal && (
                   <Link to={task.goalId ? `/goals/${task.goalId}` : "#"} className="flex items-center gap-2 rounded-xl border border-primary/20 bg-blue-50/60 px-3 py-2.5 transition-colors hover:border-primary/40">

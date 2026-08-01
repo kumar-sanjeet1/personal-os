@@ -67,6 +67,7 @@ export type Task = {
   reviewedByUserId?: string | null;
   completedByPersonId?: string | null;
   completedByAgentKey?: string | null;
+  contributesToGoal?: boolean;
 };
 
 export type Proposal = {
@@ -324,6 +325,18 @@ export type Goal = {
   tags: string[];
   /** 0–100 derived progress. */
   progress: number;
+  status: "active" | "completed";
+  progressMode: "metric" | "task";
+  completedAt: string | null;
+  completedByUserId: string | null;
+  rollup: {
+    included: number;
+    completed: number;
+    blocked: number;
+    skipped: number;
+    excluded: number;
+    health: "completed" | "ready" | "blocked" | "empty" | "in_progress";
+  };
   streamId: string | null;
   projectId: string | null;
 };

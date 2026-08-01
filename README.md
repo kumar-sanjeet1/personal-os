@@ -45,11 +45,20 @@ npm run openclaw:update
 ```
 
 `openclaw:verify` checks health, HTTP authentication, MCP initialization, MCP
-tool discovery, and a real MCP tool call. It currently prints a
-`storage=memory-prototype` warning because external Brain state is not durable
-until the repository functions move to Supabase. Set `ORBIT_REQUIRE_PRODUCTION=1`
-in `.env.openclaw` after that migration to turn the warning into a deployment
-gate.
+tool discovery, and a real MCP tool call. Production must report
+`storage=supabase`; set `ORBIT_REQUIRE_PRODUCTION=1` in `.env.openclaw` to make
+that a deployment gate.
+
+Before deploying the stability-hardening release, apply these additive migrations
+in order:
+
+1. [`supabase/migrations/2026-07-31-stability-hardening-v1.sql`](./supabase/migrations/2026-07-31-stability-hardening-v1.sql)
+2. [`supabase/migrations/2026-08-01-brain-conversations-v1.sql`](./supabase/migrations/2026-08-01-brain-conversations-v1.sql)
+
+The first adds server-computed goal rollups, goal lifecycle history, workspace voice
+vocabulary, and task-scoped team permissions. The second adds durable Brain
+conversations and messages, isolated by signed-in actor and focused entity. Existing
+measurable goals remain metric-driven; targetless goals become task-driven.
 
 For AI drafts and briefings, prefer routing through the OpenClaw Gateway already
 running on the host:
@@ -91,6 +100,18 @@ callers:
 ```text
 POST /api/brain/ai-chat
 ```
+
+Brain chat history is server-owned after the conversation migration. Global chat,
+goal/task/project/stream chat, and person-agent chat each receive separate histories.
+The server combines recent turns, an automatic older-turn digest, the last proposed
+drafts, and a fresh authoritative workspace snapshot before generation. Until the
+migration is active the client retains its current device history and displays
+`Device history`; after activation it displays `History synced`.
+
+While a response is being prepared, the chat shows live phases for conversation
+loading, workspace synchronization, reference resolution, model reasoning, draft
+validation, and saving. Context-specific shortcut chips remain available above the
+composer for common task and status actions.
 
 ### Sarvam voice chat
 
@@ -138,15 +159,29 @@ MCP-compatible tools can connect to:
 http://localhost:8787/mcp
 ```
 
+Every MCP client can call the read-only `brain_get_tool_guide` function to
+learn which authorized tool fits a task. It returns permission-filtered
+categories, recommended workflows, mutation/destructive flags, required roles
+and agent capabilities, argument summaries, full input schemas, and related
+tools. Standard `tools/list` responses also include MCP annotations such as
+`readOnlyHint`, `destructiveHint`, and `idempotentHint`.
+
+Recommended client bootstrap:
+
+1. Initialize MCP and read `tools/list`.
+2. Call `brain_get_tool_guide` once, optionally filtered by category.
+3. Use `brain_context` or a read tool to resolve authoritative IDs.
+4. Call an allowed mutation tool, then fetch the affected record to verify it.
+
 For always-on team/cloud access, keep Brain on loopback and expose only the MCP
 endpoint through the public gateway documented in
 [`docs/public-mcp-gateway.md`](./docs/public-mcp-gateway.md).
 
-The Brain service is model-agnostic and its MCP endpoint now supports
-Streamable HTTP initialization and tool results. Its repository is still
-in-memory for local development. Replace those repository functions with
-Supabase queries after applying `supabase/schema.sql`; preserve the HTTP and MCP
-contracts.
+The Brain service is model-agnostic and its MCP endpoint supports Streamable
+HTTP initialization and tool results. With the server-side Supabase variables
+configured, Brain, MCP, the PWA, goal rollups, and capability checks share the
+same authoritative workspace data. The in-memory repository remains only as an
+explicit local fallback.
 
 ## Team sharing
 

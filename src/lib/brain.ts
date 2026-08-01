@@ -7,9 +7,11 @@
  */
 import type {
   AssistantReply,
+  BrainConversationLoad,
   BrainContext,
   RescheduleDraft,
 } from "@/types/assistant";
+import { supabase } from "@/lib/supabase";
 
 const CONFIGURED_BASE = (import.meta.env.VITE_BRAIN_API_URL ?? "").replace(/\/$/, "");
 const BASE = CONFIGURED_BASE || (typeof window !== "undefined" ? window.location.origin : "");
@@ -21,16 +23,20 @@ export const brainConfigured = BASE.length > 0;
 /** Thrown when the Brain server is unreachable or the AI is disabled (no key). */
 export class BrainUnavailableError extends Error {}
 
-function authHeaders(): Record<string, string> {
+async function authHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (TOKEN) headers["authorization"] = `Bearer ${TOKEN}`;
+  const { data } = await supabase.auth.getSession();
+  if (data.session?.access_token) headers["x-tripzos-session"] = data.session.access_token;
   return headers;
 }
 
-function voiceHeaders(contentType?: string): Record<string, string> {
+async function voiceHeaders(contentType?: string): Promise<Record<string, string>> {
   const headers: Record<string, string> = {};
   if (contentType) headers["content-type"] = contentType;
   if (TOKEN) headers["authorization"] = `Bearer ${TOKEN}`;
+  const { data } = await supabase.auth.getSession();
+  if (data.session?.access_token) headers["x-tripzos-session"] = data.session.access_token;
   return headers;
 }
 
@@ -45,7 +51,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   try {
     res = await fetch(`${BASE}${path}`, {
       method: "POST",
-      headers: authHeaders(),
+      headers: await authHeaders(),
       body: JSON.stringify(body),
     });
   } catch {
@@ -67,17 +73,31 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 export type ChatTurn = { role: "user" | "assistant"; content: string };
 
 export function aiChat(messages: ChatTurn[], context: BrainContext): Promise<AssistantReply> {
-  return post<AssistantReply>("/api/brain/ai-chat", { messages, context });
+  return post<AssistantReply>("/api/brain/ai-chat", { messages, context, surface: "chat", contextVersion: 2 });
+}
+
+export function loadBrainConversation(
+  context: BrainContext,
+  surface: "global_chat" | "scoped_chat" | "person_agent",
+): Promise<BrainConversationLoad> {
+  return post<BrainConversationLoad>("/api/brain/conversations/load", { context, surface, limit: 80 });
+}
+
+export function resetBrainConversation(
+  context: BrainContext,
+  surface: "global_chat" | "scoped_chat" | "person_agent",
+): Promise<{ cleared: boolean; persisted: boolean; conversationId?: string; warning?: string | null }> {
+  return post("/api/brain/conversations/reset", { context, surface });
 }
 
 export function fetchBrief(context: BrainContext): Promise<{ summary: string }> {
-  return post<{ summary: string }>("/api/brain/brief", { context });
+  return post<{ summary: string }>("/api/brain/brief", { context, surface: "daily_brief", contextVersion: 2 });
 }
 
 export function fetchWeeklyReview(
   context: BrainContext,
 ): Promise<{ summary: string; recommendations: string[] }> {
-  return post<{ summary: string; recommendations: string[] }>("/api/brain/weekly-review", { context });
+  return post<{ summary: string; recommendations: string[] }>("/api/brain/weekly-review", { context, surface: "weekly_review", contextVersion: 2 });
 }
 
 export function fetchReschedule(
@@ -100,7 +120,7 @@ export function fetchReschedule(
   reason: string,
   context: BrainContext,
 ): Promise<RescheduleDraft> {
-  return post<RescheduleDraft>("/api/brain/reschedule", { task, reason, context });
+  return post<RescheduleDraft>("/api/brain/reschedule", { task, reason, context, surface: "reschedule", contextVersion: 2 });
 }
 
 async function voiceResponse(path: string, init: RequestInit): Promise<Response> {
@@ -122,22 +142,45 @@ async function voiceResponse(path: string, init: RequestInit): Promise<Response>
   return response;
 }
 
-export async function transcribeVoice(audio: Blob): Promise<string> {
+export type VoiceCorrection = {
+  from: string;
+  to: string;
+  entityType: string;
+  entityId: string | null;
+  confidence: number;
+};
+
+export type VoiceTranscript = {
+  rawTranscript: string;
+  normalizedTranscript: string;
+  languageCode: string | null;
+  corrections: VoiceCorrection[];
+  needsReview: boolean;
+};
+
+export async function transcribeVoice(audio: Blob): Promise<VoiceTranscript> {
   const response = await voiceResponse("/api/brain/voice/transcribe", {
     method: "POST",
-    headers: voiceHeaders(audio.type || "audio/webm"),
+    headers: await voiceHeaders(audio.type || "audio/webm"),
     body: audio,
   });
-  const result = (await response.json()) as { transcript?: string };
-  const transcript = result.transcript?.trim();
-  if (!transcript) throw new Error("I couldn't hear any speech in that recording.");
-  return transcript;
+  const result = (await response.json()) as Partial<VoiceTranscript> & { transcript?: string; language_code?: string | null };
+  const rawTranscript = result.rawTranscript?.trim() || result.transcript?.trim() || "";
+  const normalizedTranscript = result.normalizedTranscript?.trim() || result.transcript?.trim() || rawTranscript;
+  if (!normalizedTranscript) throw new Error("I couldn't hear any speech in that recording.");
+  return {
+    rawTranscript,
+    normalizedTranscript,
+    languageCode: result.languageCode ?? result.language_code ?? null,
+    corrections: Array.isArray(result.corrections) ? result.corrections : [],
+    needsReview: Boolean(result.needsReview),
+  };
 }
 
 export async function synthesizeVoice(text: string): Promise<Blob> {
   const response = await voiceResponse("/api/brain/voice/speech", {
     method: "POST",
-    headers: voiceHeaders("application/json"),
+    headers: await voiceHeaders("application/json"),
     body: JSON.stringify({ text }),
   });
   return response.blob();

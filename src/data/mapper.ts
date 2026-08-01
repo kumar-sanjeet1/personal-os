@@ -116,6 +116,15 @@ export type TaskRowJoined = TaskRow & {
 
 export type GoalRowJoined = GoalRow & {
   area?: { id: string; name: string; kind: string } | null;
+  task_included_count?: number | null;
+  task_completed_count?: number | null;
+  task_blocked_count?: number | null;
+  task_skipped_count?: number | null;
+  task_excluded_count?: number | null;
+  effective_current_value?: number | null;
+  effective_target_value?: number | null;
+  effective_progress?: number | null;
+  rollup_health?: "completed" | "ready" | "blocked" | "empty" | "in_progress" | null;
 };
 
 // --- mappers -----------------------------------------------------------------
@@ -161,13 +170,16 @@ export function dbTaskToUi(row: TaskRowJoined): Task {
     reviewedByUserId: row.reviewed_by_user_id ?? null,
     completedByPersonId: row.completed_by_person_id ?? null,
     completedByAgentKey: row.completed_by_agent_key ?? null,
+    contributesToGoal: row.contributes_to_goal ?? true,
   };
 }
 
 export function dbGoalToUi(row: GoalRowJoined): Goal {
-  const target = row.target_value ?? 0;
+  const target = row.effective_target_value ?? row.target_value ?? 0;
+  const current = row.effective_current_value ?? row.current_value;
   const progress =
-    target > 0 ? Math.max(0, Math.min(100, Math.round((row.current_value / target) * 100))) : 0;
+    row.effective_progress ??
+    (target > 0 ? Math.max(0, Math.min(100, Math.round((current / target) * 100))) : 0);
   const areaLabel =
     row.area?.kind === "work" ? "Work" : row.area?.kind === "personal" ? "Personal" : (row.area?.name ?? "");
   return {
@@ -175,11 +187,23 @@ export function dbGoalToUi(row: GoalRowJoined): Goal {
     title: row.title,
     area: areaLabel,
     metric: row.metric,
-    currentValue: row.current_value,
-    targetValue: row.target_value,
+    currentValue: current,
+    targetValue: row.effective_target_value ?? row.target_value,
     targetDate: row.target_date,
     tags: row.tags ?? [],
     progress,
+    status: row.status ?? "active",
+    progressMode: row.progress_mode ?? (row.target_value == null ? "task" : "metric"),
+    completedAt: row.completed_at ?? null,
+    completedByUserId: row.completed_by_user_id ?? null,
+    rollup: {
+      included: Number(row.task_included_count ?? 0),
+      completed: Number(row.task_completed_count ?? 0),
+      blocked: Number(row.task_blocked_count ?? 0),
+      skipped: Number(row.task_skipped_count ?? 0),
+      excluded: Number(row.task_excluded_count ?? 0),
+      health: row.rollup_health ?? (row.status === "completed" ? "completed" : "empty"),
+    },
     streamId: row.stream_id ?? null,
     projectId: row.project_id ?? null,
   };

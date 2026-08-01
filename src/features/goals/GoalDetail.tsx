@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { AlertCircle, CheckCircle2, CircleDot, ShieldAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
-import { useDeleteGoal, useGoals } from "@/hooks/useGoals";
+import { useDeleteGoal, useGoals, useSetGoalLifecycle, useUpdateGoal } from "@/hooks/useGoals";
 import { useGoalPlan, useGoalPlanRevisions, useUpsertGoalPlan } from "@/hooks/useGoalPlan";
 import { useTasks } from "@/hooks/useTasks";
 import { Markdown } from "@/components/shared/Markdown";
@@ -29,6 +29,7 @@ import { formatDue, isOverdue } from "@/lib/dateUtils";
 import { attributionLabel } from "@/lib/actor";
 import { isActiveTask, isPreviousTask, sortByUrgency } from "@/lib/commandCenter";
 import { cn } from "@/lib/utils";
+import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
 
 function sourceBadgeLabel(source: string): string {
   if (source === "pwa") return "You";
@@ -71,6 +72,9 @@ export function GoalDetail() {
   const { data: linkedTasks, isLoading: tasksLoading } = useTasks({ goalId: goalId! });
   const upsert = useUpsertGoalPlan(goalId!);
   const deleteGoal = useDeleteGoal();
+  const lifecycle = useSetGoalLifecycle();
+  const updateGoal = useUpdateGoal();
+  const session = useWorkspaceOwnerId();
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -118,6 +122,7 @@ export function GoalDetail() {
     });
   const overdueCount = activeTasks.filter((task) => isOverdue(task.dueAt)).length;
   const blockedCount = activeTasks.filter((task) => task.status === "blocked").length;
+  const isOwner = session.ownerId === session.currentUserId;
 
   function handleEditOpen() {
     setDraft(plan?.contentMd ?? "");
@@ -141,6 +146,34 @@ export function GoalDetail() {
       navigate("/goals");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't delete the goal.");
+    }
+  }
+
+  async function handleLifecycle() {
+    if (!goal || !isOwner) return;
+    const next = goal.status === "completed" ? "active" : "completed";
+    if (next === "completed" && goal.rollup.health !== "ready") {
+      toast.error("Finish the contributing tasks before completing this goal.");
+      return;
+    }
+    try {
+      await lifecycle.mutateAsync({ goalId: goal.id, status: next });
+      toast.success(next === "completed" ? "Goal completed." : "Goal reopened.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't update the goal.");
+    }
+  }
+
+  async function toggleProgressMode() {
+    if (!goal) return;
+    try {
+      await updateGoal.mutateAsync({
+        goalId: goal.id,
+        payload: { progressMode: goal.progressMode === "metric" ? "task" : "metric" },
+      });
+      toast.success("Goal progress mode updated.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't update progress mode.");
     }
   }
 
@@ -173,7 +206,7 @@ export function GoalDetail() {
       {/* Header card */}
       <Card>
         <CardContent className="pt-4 space-y-3">
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="space-y-1 flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-lg font-semibold tracking-tight text-foreground">
@@ -195,11 +228,23 @@ export function GoalDetail() {
                   {formatDue(goal.targetDate)}
                 </p>
               )}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Badge variant={goal.progressMode === "task" ? "primary" : "neutral"}>
+                  {goal.progressMode === "task" ? "Task-driven" : "Metric-driven"}
+                </Badge>
+                {goal.rollup.health === "ready" && <Badge variant="success">Ready to complete</Badge>}
+                {goal.rollup.blocked > 0 && <Badge variant="warning">{goal.rollup.blocked} blocked</Badge>}
+                {isOwner && (
+                  <button type="button" onClick={toggleProgressMode} className="text-xs font-medium text-orbit-primary hover:underline">
+                    Use {goal.progressMode === "metric" ? "task progress" : "metric progress"}
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="shrink-0">
+            <div className="self-start sm:ml-auto">
               <ProgressRing value={goal.progress} size={52} stroke={5} />
             </div>
-            <div className="flex shrink-0 flex-col gap-2">
+            <div className="flex flex-wrap gap-2 sm:shrink-0 sm:flex-col">
               <ContextBrainButton
                 reference={{
                   kind: "goal",
@@ -220,6 +265,16 @@ export function GoalDetail() {
               >
                 {deleteGoal.isPending ? "Deleting…" : "Delete"}
               </Button>
+              {isOwner && (
+                <Button
+                  variant={goal.status === "completed" ? "outline" : "default"}
+                  size="sm"
+                  onClick={handleLifecycle}
+                  disabled={lifecycle.isPending || (goal.status !== "completed" && goal.rollup.health !== "ready")}
+                >
+                  {goal.status === "completed" ? "Reopen" : "Complete goal"}
+                </Button>
+              )}
             </div>
           </div>
         </CardContent>
@@ -308,11 +363,12 @@ export function GoalDetail() {
       <div>
         <SectionHeader title="Attached Tasks" />
 
-        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <GoalTaskStat icon={CircleDot} label="Active" value={activeTasks.length} />
-          <GoalTaskStat icon={ShieldAlert} label="Blocked" value={blockedCount} urgent />
+        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          <GoalTaskStat icon={CheckCircle2} label="Contributing done" value={goal.rollup.completed} />
+          <GoalTaskStat icon={CircleDot} label="Remaining" value={Math.max(0, goal.rollup.included - goal.rollup.completed)} />
+          <GoalTaskStat icon={ShieldAlert} label="Blocked" value={goal.rollup.blocked || blockedCount} urgent />
           <GoalTaskStat icon={AlertCircle} label="Overdue" value={overdueCount} urgent />
-          <GoalTaskStat icon={CheckCircle2} label="Done / skipped" value={previousTasks.length} />
+          <GoalTaskStat icon={CircleDot} label="Excluded / skipped" value={goal.rollup.excluded + goal.rollup.skipped} />
         </div>
 
         {tasksLoading ? (
