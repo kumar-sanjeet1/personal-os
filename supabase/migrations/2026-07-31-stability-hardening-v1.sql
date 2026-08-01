@@ -152,6 +152,10 @@ $$;
 
 drop policy if exists "team read access" on public.tasks;
 drop policy if exists "team write access" on public.tasks;
+drop policy if exists "scoped team task read" on public.tasks;
+drop policy if exists "scoped team task insert" on public.tasks;
+drop policy if exists "scoped team task update" on public.tasks;
+drop policy if exists "workspace owner deletes tasks" on public.tasks;
 
 create policy "scoped team task read" on public.tasks
   for select using (
@@ -230,6 +234,9 @@ before update on public.goals
 for each row execute function public.orbit_guard_goal_lifecycle();
 
 drop policy if exists "team write access" on public.goals;
+drop policy if exists "team create goals" on public.goals;
+drop policy if exists "team update goal details" on public.goals;
+drop policy if exists "workspace owner deletes goals" on public.goals;
 create policy "team create goals" on public.goals
   for insert with check (public.orbit_can_write_workspace(owner_id) and public.orbit_is_work_area(area_id));
 create policy "team update goal details" on public.goals
@@ -289,15 +296,16 @@ left join lateral (
 grant select on public.goals_with_rollup to authenticated;
 
 insert into public.workspace_vocabulary (owner_id, canonical_text, aliases, term_type)
-select distinct owner_id, canonical_text, aliases, term_type
-from (
-  select owner_id, 'Arya'::text canonical_text, array['area', 'aarya']::text[] aliases, 'person'::text term_type from public.team_members limit 1
-  union all select owner_id, 'Kajal', array['kaajal', 'casual'], 'person' from public.team_members limit 1
-  union all select owner_id, 'Sanjeet', array['sanjit', 'sanjeeth'], 'person' from public.team_members limit 1
-  union all select owner_id, 'TripzOS', array['trips os', 'trip os', 'tripz os'], 'brand' from public.team_members limit 1
-  union all select owner_id, 'TripzSearch', array['trips search', 'trip search'], 'brand' from public.team_members limit 1
-  union all select owner_id, 'Claude Engineer', array['cloud engineer', 'claud engineer'], 'agent' from public.team_members limit 1
-  union all select owner_id, 'OpenClaw', array['open claw'], 'agent' from public.team_members limit 1
-) seed
+select owners.owner_id, seed.canonical_text, seed.aliases, seed.term_type
+from (select distinct owner_id from public.team_members) owners
+cross join (values
+  ('Arya'::text, array['area', 'aarya']::text[], 'person'::text),
+  ('Kajal', array['kaajal', 'casual'], 'person'),
+  ('Sanjeet', array['sanjit', 'sanjeeth'], 'person'),
+  ('TripzOS', array['trips os', 'trip os', 'tripz os'], 'brand'),
+  ('TripzSearch', array['trips search', 'trip search'], 'brand'),
+  ('Claude Engineer', array['cloud engineer', 'claud engineer'], 'agent'),
+  ('OpenClaw', array['open claw'], 'agent')
+) as seed(canonical_text, aliases, term_type)
 on conflict (owner_id, canonical_text) do update
 set aliases = excluded.aliases, term_type = excluded.term_type, updated_at = now();
