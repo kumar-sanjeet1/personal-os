@@ -24,7 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import type { Task } from "@/types/domain";
 
-const ACTIVE_STATUSES = ["todo", "progress", "blocked"] as const;
+const ACTIVE_STATUSES = ["todo", "progress", "review", "blocked"] as const;
 const PREVIOUS_STATUSES = ["done", "skipped"] as const;
 
 const PRIORITY_ORDER: Record<Task["priority"], number> = {

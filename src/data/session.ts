@@ -12,6 +12,8 @@ export type OrbitWorkspaceSession = {
   workspaceOwnerId: string;
   role: string;
   canWrite: boolean;
+  taskScope: "assigned" | "all";
+  canFinalizeTasks: boolean;
   isWorkspaceOwner: boolean;
 };
 
@@ -52,6 +54,8 @@ export async function fetchOrbitWorkspaceSession(user: User): Promise<OrbitWorks
       workspaceOwnerId: user.id,
       role: "owner",
       canWrite: true,
+      taskScope: "all",
+      canFinalizeTasks: true,
       isWorkspaceOwner: true,
     };
   }
@@ -71,6 +75,8 @@ export async function fetchOrbitWorkspaceSession(user: User): Promise<OrbitWorks
   const isWorkspaceOwner = workspaceOwnerId === user.id;
   const role = membership?.role ?? (isWorkspaceOwner ? "owner" : (profile?.role ?? "member"));
   const canWrite = membership ? membership.can_write && membership.role !== "viewer" : true;
+  const taskScope = isWorkspaceOwner ? "all" : (membership?.task_scope ?? "assigned");
+  const canFinalizeTasks = isWorkspaceOwner || Boolean(membership?.can_finalize_tasks);
 
   return {
     profile,
@@ -80,6 +86,8 @@ export async function fetchOrbitWorkspaceSession(user: User): Promise<OrbitWorks
     workspaceOwnerId,
     role,
     canWrite,
+    taskScope,
+    canFinalizeTasks,
     isWorkspaceOwner,
   };
 }

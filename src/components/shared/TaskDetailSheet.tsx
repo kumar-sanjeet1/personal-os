@@ -12,7 +12,8 @@ import {
   Timer,
   UserRound,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 
@@ -31,13 +32,24 @@ import {
   useCompleteTask,
   useBlockTask,
   useSkipTask,
+  useStartTask,
+  useRequestTaskReview,
+  useApproveTaskReview,
+  useSendBackTask,
+  useUpdateTaskFields,
   useAddTaskNote,
 } from "@/hooks/useTasks";
+import { useProjects } from "@/hooks/useProjects";
+import { useGoals } from "@/hooks/useGoals";
+import { usePeople } from "@/hooks/usePeople";
+import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
 import { useCreateProposal } from "@/hooks/useBrainProposals";
 import { brainConfigured, fetchReschedule } from "@/lib/brain";
 import { useBrainContext } from "@/features/assistant/useBrainContext";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { TaskActionForm } from "@/components/shared/TaskActionForm";
+import { EntityShareActions } from "@/components/shared/EntityShareActions";
+import { isOwnerLike } from "@/lib/team";
 
 const ACTIONS: { action: TaskAction; label: string; icon: LucideIcon }[] = [
   { action: "complete", label: "Complete", icon: CheckCircle2 },
@@ -57,6 +69,174 @@ function MetaRow({ icon: Icon, label, value }: { icon: LucideIcon; label: string
         </div>
         <div className="truncate text-sm text-foreground">{value}</div>
       </div>
+    </div>
+  );
+}
+
+function toDateInput(iso?: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function toTimeInput(iso?: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+function combineDateTime(dateValue: string, timeValue: string): string | null {
+  if (!dateValue) return null;
+  const [year, month, day] = dateValue.split("-").map(Number);
+  const [hour = 17, minute = 0] = (timeValue || "17:00").split(":").map(Number);
+  const date = new Date(year, month - 1, day, hour, minute, 0, 0);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function TaskFieldEditor({ task, canFinalize }: { task: Task; canFinalize: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<Task["status"]>(task.status);
+  const [priority, setPriority] = useState<Task["priority"]>(task.priority);
+  const [dateValue, setDateValue] = useState(toDateInput(task.dueAt));
+  const [timeValue, setTimeValue] = useState(toTimeInput(task.dueAt) || "17:00");
+  const [effort, setEffort] = useState(task.effortMinutes ? String(task.effortMinutes) : "");
+  const [projectId, setProjectId] = useState(task.projectId ?? "");
+  const [goalId, setGoalId] = useState(task.goalId ?? "");
+  const [contributesToGoal, setContributesToGoal] = useState(task.contributesToGoal ?? true);
+  const [assigneeId, setAssigneeId] = useState(task.assigneeId ?? "");
+  const updateFields = useUpdateTaskFields();
+  const { data: projects } = useProjects();
+  const { data: goals } = useGoals();
+  const { data: people } = usePeople();
+
+  useEffect(() => {
+    setStatus(task.status);
+    setPriority(task.priority);
+    setDateValue(toDateInput(task.dueAt));
+    setTimeValue(toTimeInput(task.dueAt) || "17:00");
+    setEffort(task.effortMinutes ? String(task.effortMinutes) : "");
+    setProjectId(task.projectId ?? "");
+    setGoalId(task.goalId ?? "");
+    setContributesToGoal(task.contributesToGoal ?? true);
+    setAssigneeId(task.assigneeId ?? "");
+  }, [task]);
+
+  async function save() {
+    const selectedProject = projects?.find((project) => project.id === projectId);
+    const effortMinutes = effort.trim() ? Number(effort) : null;
+    try {
+      await updateFields.mutateAsync({
+        id: task.id,
+        changes: {
+          status,
+          priority,
+          dueAt: combineDateTime(dateValue, timeValue),
+          effortMinutes: Number.isFinite(effortMinutes) ? effortMinutes : null,
+          projectId: projectId || null,
+          streamId: selectedProject?.streamId ?? task.streamId ?? null,
+          goalId: goalId || null,
+          contributesToGoal: goalId ? contributesToGoal : true,
+          assigneeId: assigneeId || null,
+        },
+        note: "Task fields updated from detail sheet.",
+      });
+      toast.success("Task fields updated.");
+      setOpen(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't update task fields.");
+    }
+  }
+
+  return (
+    <div className="rounded-2xl border bg-card p-3">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full items-center justify-between text-left text-sm font-semibold text-foreground"
+      >
+        Edit task fields
+        <span className="text-xs font-medium text-muted-foreground">{open ? "Hide" : "Change"}</span>
+      </button>
+      {open && (
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="space-y-1 text-xs font-medium text-muted-foreground">
+            Status
+            <select className="h-10 w-full rounded-xl border bg-card px-3 text-sm text-foreground" value={status} onChange={(event) => setStatus(event.target.value as Task["status"])}>
+              <option value="todo">To do</option>
+              <option value="progress">In progress</option>
+              <option value="review">In review</option>
+              <option value="blocked">Blocked</option>
+                  {canFinalize && <option value="done">Done</option>}
+                  {canFinalize && <option value="skipped">Skipped</option>}
+            </select>
+          </label>
+          {goalId && (
+            <label className="flex min-h-10 items-center gap-2 rounded-xl border bg-secondary/30 px-3 text-xs font-medium text-foreground sm:col-span-2">
+              <input type="checkbox" checked={contributesToGoal} onChange={(event) => setContributesToGoal(event.target.checked)} />
+              Count this task toward goal progress
+            </label>
+          )}
+          <label className="space-y-1 text-xs font-medium text-muted-foreground">
+            Priority
+            <select className="h-10 w-full rounded-xl border bg-card px-3 text-sm text-foreground" value={priority} onChange={(event) => setPriority(event.target.value as Task["priority"])}>
+              <option value="High">High</option>
+              <option value="Medium">Medium</option>
+              <option value="Low">Low</option>
+            </select>
+          </label>
+          <label className="space-y-1 text-xs font-medium text-muted-foreground">
+            Due date
+            <input className="h-10 w-full rounded-xl border bg-card px-3 text-sm text-foreground" type="date" value={dateValue} onChange={(event) => setDateValue(event.target.value)} />
+          </label>
+          <label className="space-y-1 text-xs font-medium text-muted-foreground">
+            Time
+            <input className="h-10 w-full rounded-xl border bg-card px-3 text-sm text-foreground" type="time" value={timeValue} onChange={(event) => setTimeValue(event.target.value)} />
+          </label>
+          <label className="space-y-1 text-xs font-medium text-muted-foreground">
+            Effort minutes
+            <input className="h-10 w-full rounded-xl border bg-card px-3 text-sm text-foreground" type="number" min="0" step="5" value={effort} onChange={(event) => setEffort(event.target.value)} placeholder="45" />
+          </label>
+          <label className="space-y-1 text-xs font-medium text-muted-foreground">
+            Worker
+            <select className="h-10 w-full rounded-xl border bg-card px-3 text-sm text-foreground" value={assigneeId} onChange={(event) => setAssigneeId(event.target.value)}>
+              <option value="">Unassigned / Sanjeet</option>
+              {(people ?? []).map((person) => (
+                <option key={person.id} value={person.id}>
+                  {person.name}{person.kind === "agent" ? " (agent)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1 text-xs font-medium text-muted-foreground">
+            Project
+            <select className="h-10 w-full rounded-xl border bg-card px-3 text-sm text-foreground" value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+              <option value="">No project</option>
+              {(projects ?? []).map((project) => (
+                <option key={project.id} value={project.id}>{project.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1 text-xs font-medium text-muted-foreground">
+            Goal
+            <select className="h-10 w-full rounded-xl border bg-card px-3 text-sm text-foreground" value={goalId} onChange={(event) => setGoalId(event.target.value)}>
+              <option value="">No goal</option>
+              {(goals ?? []).map((goal) => (
+                <option key={goal.id} value={goal.id}>{goal.title}</option>
+              ))}
+            </select>
+          </label>
+          <div className="flex gap-2 sm:col-span-2">
+            <button type="button" onClick={save} disabled={updateFields.isPending} className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+              {updateFields.isPending ? "Saving..." : "Save changes"}
+            </button>
+            <button type="button" onClick={() => setOpen(false)} className="rounded-xl border px-4 py-2 text-sm font-semibold text-foreground">
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -175,9 +355,14 @@ export function TaskDetailSheet() {
   const complete = useCompleteTask();
   const block = useBlockTask();
   const skip = useSkipTask();
+  const start = useStartTask();
+  const requestReview = useRequestTaskReview();
+  const approveReview = useApproveTaskReview();
+  const sendBack = useSendBackTask();
   const addNote = useAddTaskNote();
   const createProposal = useCreateProposal();
   const context = useBrainContext();
+  const session = useWorkspaceOwnerId();
 
   const open = !!selectedTaskId;
   const submitting =
@@ -185,8 +370,43 @@ export function TaskDetailSheet() {
     complete.isPending ||
     block.isPending ||
     skip.isPending ||
+    start.isPending ||
+    requestReview.isPending ||
+    approveReview.isPending ||
+    sendBack.isPending ||
     addNote.isPending ||
     createProposal.isPending;
+  const canApproveReview = session.canFinalizeTasks || isOwnerLike(session.role, session.ownerId === session.currentUserId);
+
+  async function handleStart() {
+    if (!task) return;
+    try {
+      await start.mutateAsync({ id: task.id, note: "Work started." });
+      toast.success("Task moved to in progress.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't start the task.");
+    }
+  }
+
+  async function handleApproveReview() {
+    if (!task) return;
+    try {
+      await approveReview.mutateAsync({ task, note: "Owner approved the review request." });
+      toast.success(task.reviewRequestedAction === "skip" ? "Skip approved." : "Completion approved.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't approve review.");
+    }
+  }
+
+  async function handleSendBack() {
+    if (!task) return;
+    try {
+      await sendBack.mutateAsync({ id: task.id, note: "Sent back for more work." });
+      toast.success("Sent back to in progress.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't send the task back.");
+    }
+  }
 
   async function handleSubmit() {
     if (!task || !activeAction) return;
@@ -197,16 +417,26 @@ export function TaskDetailSheet() {
     try {
       switch (activeAction) {
         case "complete":
-          await complete.mutateAsync({ id: task.id, note });
-          toast.success("Task completed. Progress updated.");
+          if (task.assigneeId && !canApproveReview) {
+            await requestReview.mutateAsync({ id: task.id, action: "complete", note });
+            toast.success("Completion sent for owner review.");
+          } else {
+            await complete.mutateAsync({ id: task.id, note });
+            toast.success("Task completed. Progress updated.");
+          }
           break;
         case "blocked":
           await block.mutateAsync({ id: task.id, note });
           toast.success("Marked as blocked.");
           break;
         case "skip":
-          await skip.mutateAsync({ id: task.id, note });
-          toast.success("Task skipped.");
+          if (task.assigneeId && !canApproveReview) {
+            await requestReview.mutateAsync({ id: task.id, action: "skip", note });
+            toast.success("Skip request sent for owner review.");
+          } else {
+            await skip.mutateAsync({ id: task.id, note });
+            toast.success("Task skipped.");
+          }
           break;
         case "note":
           if (!note) {
@@ -234,7 +464,7 @@ export function TaskDetailSheet() {
                   {
                     type: "task_patch",
                     taskId: task.id,
-                    label: `Change owner to ${requestedAssignee.name}`,
+                    label: `Change worker to ${requestedAssignee.name}`,
                     patch: {
                       assigneeId: requestedAssignee.id,
                     },
@@ -333,6 +563,8 @@ export function TaskDetailSheet() {
       <SheetContent
         side="bottom"
         className="h-[88svh] max-h-[88svh] min-h-0 p-0"
+        accessibleTitle={task?.title || "Task details"}
+        accessibleDescription="Review task details and perform an allowed task action."
         hideClose
         swipeToClose
         onSwipeClose={closeSheet}
@@ -347,7 +579,7 @@ export function TaskDetailSheet() {
           <>
             <div className="border-b px-5 py-4">
               <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                {task.area}
+                {task.publicId} · {task.area}
               </div>
               <h2 className="text-base font-semibold text-foreground">{task.title}</h2>
             </div>
@@ -367,7 +599,7 @@ export function TaskDetailSheet() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                    {task.area}
+                    {task.publicId} · {task.area}
                     {task.stream ? ` · ${task.stream}` : ""}
                   </div>
                   <h2 className="text-lg font-semibold tracking-tight text-foreground">
@@ -380,17 +612,60 @@ export function TaskDetailSheet() {
 
             <ScrollArea className="min-h-0 flex-1">
               <div className="space-y-4 px-5 py-4">
+                <EntityShareActions publicId={task.publicId} title={task.title} path={`/tasks/${task.publicId}`} />
                 <div className="grid grid-cols-2 gap-2">
                   {task.project && <MetaRow icon={Layers} label="Project" value={task.project} />}
                   <MetaRow icon={Flag} label="Priority" value={task.priority} />
                   {task.due && <MetaRow icon={CalendarClock} label="Due" value={task.due} />}
                   {task.time && <MetaRow icon={Clock3} label="Time" value={task.time} />}
                   {task.effort && <MetaRow icon={Timer} label="Effort" value={task.effort} />}
-                  <MetaRow icon={UserRound} label="Owner" value={task.owner} />
+                  <MetaRow icon={UserRound} label="Worker" value={task.owner} />
                 </div>
 
+                {(task.status === "review" || task.status === "todo" || task.status === "blocked") && (
+                  <div className="rounded-2xl border bg-card p-3">
+                    {task.status === "review" ? (
+                      <div className="space-y-3">
+                        <div>
+                          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-purple-700">
+                            Waiting for owner review
+                          </div>
+                          <p className="mt-1 text-sm text-muted-foreground">
+                            {task.owner} requested {task.reviewRequestedAction === "skip" ? "skip approval" : "completion approval"}.
+                            {task.reviewNote ? ` ${task.reviewNote}` : ""}
+                          </p>
+                        </div>
+                        {canApproveReview ? (
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" onClick={handleApproveReview} disabled={submitting} className="rounded-xl bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+                              Approve
+                            </button>
+                            <button type="button" onClick={handleSendBack} disabled={submitting} className="rounded-xl border px-3 py-2 text-sm font-semibold text-foreground disabled:opacity-50">
+                              Send back
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">Owner approval is required before this task becomes final.</p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Execution</div>
+                          <p className="text-sm text-muted-foreground">Move this task into active work when someone starts it.</p>
+                        </div>
+                        <button type="button" onClick={handleStart} disabled={submitting} className="shrink-0 rounded-xl border px-3 py-2 text-sm font-semibold text-foreground disabled:opacity-50">
+                          Start
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <TaskFieldEditor task={task} canFinalize={canApproveReview} />
+
                 {task.goal && (
-                  <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-blue-50/60 px-3 py-2.5">
+                  <Link to={task.goalPublicId ? `/goals/${task.goalPublicId}` : task.goalId ? `/goals/${task.goalId}` : "#"} className="flex items-center gap-2 rounded-xl border border-primary/20 bg-blue-50/60 px-3 py-2.5 transition-colors hover:border-primary/40">
                     <Target className="h-4 w-4 text-orbit-primary" aria-hidden />
                     <div>
                       <div className="text-[10px] font-semibold uppercase tracking-wider text-orbit-primary">
@@ -398,7 +673,7 @@ export function TaskDetailSheet() {
                       </div>
                       <div className="text-sm text-foreground">{task.goal}</div>
                     </div>
-                  </div>
+                  </Link>
                 )}
 
                 {task.blocker && (

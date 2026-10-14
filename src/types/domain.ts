@@ -10,13 +10,14 @@ export type NavId =
   | "personal"
   | "goals"
   | "backlog"
+  | "completed"
   | "people"
   | "reviews"
   | "brain";
 
 // NOTE: "skipped" is a real DB enum value (task_status). It was missing from the
 // prototype's UI type, which silently corrupted round-trips. It is included here.
-export type TaskStatus = "todo" | "progress" | "done" | "blocked" | "skipped";
+export type TaskStatus = "todo" | "progress" | "review" | "done" | "blocked" | "skipped";
 export type TaskPriority = "High" | "Medium" | "Low";
 export type TaskArea = "Work" | "Personal";
 export type TaskAction = "complete" | "postpone" | "skip" | "blocked" | "note";
@@ -33,6 +34,7 @@ export type AuditActor = {
 
 export type Task = {
   id: string;
+  publicId: string;
   title: string;
   description?: string | null;
   area: TaskArea;
@@ -46,6 +48,7 @@ export type Task = {
   time: string;
   /** Effort label (e.g. "45m"). */
   effort: string;
+  effortMinutes?: number | null;
   status: TaskStatus;
   tag?: string;
   goal?: string;
@@ -57,7 +60,16 @@ export type Task = {
   streamId?: string | null;
   projectId?: string | null;
   goalId?: string | null;
+  goalPublicId?: string | null;
   assigneeId?: string | null;
+  reviewRequestedAction?: "complete" | "skip" | null;
+  reviewNote?: string | null;
+  reviewRequestedAt?: string | null;
+  reviewedAt?: string | null;
+  reviewedByUserId?: string | null;
+  completedByPersonId?: string | null;
+  completedByAgentKey?: string | null;
+  contributesToGoal?: boolean;
 };
 
 export type Proposal = {
@@ -251,6 +263,16 @@ export type ProposalChange =
         effort_minutes?: number | null;
         assigneeId?: string | null;
         assignee_id?: string | null;
+        projectId?: string | null;
+        project_id?: string | null;
+        streamId?: string | null;
+        stream_id?: string | null;
+        goalId?: string | null;
+        goal_id?: string | null;
+        reviewRequestedAction?: "complete" | "skip" | null;
+        review_requested_action?: "complete" | "skip" | null;
+        reviewNote?: string | null;
+        review_note?: string | null;
         tags?: string[];
       };
     };
@@ -265,6 +287,7 @@ export type ChatMessage = {
 export type TaskEvent = {
   id: string;
   taskId: string;
+  entityPublicId?: string | null;
   eventType: string;
   note: string | null;
   source: string;
@@ -296,6 +319,7 @@ export type Project = {
 
 export type Goal = {
   id: string;
+  publicId: string;
   title: string;
   area: TaskArea | string;
   metric: string | null;
@@ -305,8 +329,35 @@ export type Goal = {
   tags: string[];
   /** 0–100 derived progress. */
   progress: number;
+  status: "active" | "completed";
+  progressMode: "metric" | "task";
+  completedAt: string | null;
+  completedByUserId: string | null;
+  rollup: {
+    included: number;
+    completed: number;
+    blocked: number;
+    skipped: number;
+    excluded: number;
+    health: "completed" | "ready" | "blocked" | "empty" | "in_progress";
+  };
   streamId: string | null;
   projectId: string | null;
+};
+
+export type GoalEvent = {
+  id: string;
+  goalId: string;
+  entityPublicId: string | null;
+  eventType: string;
+  note: string | null;
+  actorUserId: string | null;
+  actorAgentKey: string | null;
+  actorName: string | null;
+  actorRole: string | null;
+  actorSource: string | null;
+  source: string;
+  createdAt: string;
 };
 
 export type Habit = {

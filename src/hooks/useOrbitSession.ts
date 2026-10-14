@@ -26,6 +26,8 @@ export function useWorkspaceOwnerId() {
     displayName: orbit.data?.displayName ?? user?.email ?? "Orbit teammate",
     role: orbit.data?.role ?? "owner",
     canWrite: orbit.data?.canWrite ?? true,
+    taskScope: orbit.data?.taskScope ?? "all",
+    canFinalizeTasks: orbit.data?.canFinalizeTasks ?? true,
     isLoading: orbit.isLoading,
   };
 }

@@ -45,6 +45,8 @@ const sheetVariants = cva(
 interface SheetContentProps
   extends React.ComponentPropsWithoutRef<typeof SheetPrimitive.Content>,
     VariantProps<typeof sheetVariants> {
+  accessibleTitle: string;
+  accessibleDescription: string;
   hideClose?: boolean;
   swipeToClose?: boolean;
   onSwipeClose?: () => void;
@@ -53,7 +55,7 @@ interface SheetContentProps
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
   SheetContentProps
->(({ side = "right", className, children, hideClose = false, swipeToClose = false, onSwipeClose, ...props }, ref) => {
+>(({ side = "right", className, children, accessibleTitle, accessibleDescription, hideClose = false, swipeToClose = false, onSwipeClose, ...props }, ref) => {
   const start = React.useRef<{ x: number; y: number } | null>(null);
   const latest = React.useRef<{ x: number; y: number } | null>(null);
   const swipeClosed = React.useRef(false);
@@ -166,6 +168,8 @@ const SheetContent = React.forwardRef<
           resetSwipe();
         }}
       >
+        <SheetPrimitive.Title className="sr-only">{accessibleTitle}</SheetPrimitive.Title>
+        <SheetPrimitive.Description className="sr-only">{accessibleDescription}</SheetPrimitive.Description>
         {swipeToClose && (
           <button
             type="button"

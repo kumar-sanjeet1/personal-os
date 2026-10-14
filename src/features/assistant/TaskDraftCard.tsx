@@ -134,7 +134,7 @@ export function TaskDraftCard({ draft }: { draft: TaskDraft }) {
         )}
         {formatEffort(draft.effortMinutes) && <Badge variant="neutral">{formatEffort(draft.effortMinutes)}</Badge>}
         {(draft.assigneeName || draft.assigneeId) && (
-          <Badge variant="neutral">Owner: {draft.assigneeName ?? "Selected person"}</Badge>
+          <Badge variant="neutral">Worker: {draft.assigneeName ?? "Selected person"}</Badge>
         )}
         {draft.projectId && <Badge variant="neutral">Project linked</Badge>}
         {draft.goalId && <Badge variant="neutral">Goal linked</Badge>}

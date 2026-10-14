@@ -76,7 +76,7 @@ export function TaskActionForm({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div data-swipe-scroll="true" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+      <div data-swipe-scroll="true" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-4 sm:px-5">
         <button
           type="button"
           onClick={onBack}
@@ -105,7 +105,7 @@ export function TaskActionForm({
                 Pick fields here, then Brain will turn them into a reviewable proposal.
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
               <label className="space-y-1 text-xs font-medium text-muted-foreground">
                 Priority
                 <select
@@ -131,7 +131,7 @@ export function TaskActionForm({
                   className="bg-card"
                 />
               </label>
-              <label className="col-span-2 space-y-1 text-xs font-medium text-muted-foreground">
+              <label className="space-y-1 text-xs font-medium text-muted-foreground min-[360px]:col-span-2">
                 Due date and time
                 <Input
                   type="datetime-local"
@@ -140,7 +140,7 @@ export function TaskActionForm({
                   className="bg-card"
                 />
               </label>
-              <label className="col-span-2 space-y-1 text-xs font-medium text-muted-foreground">
+              <label className="space-y-1 text-xs font-medium text-muted-foreground min-[360px]:col-span-2">
                 Better title
                 <Input
                   value={title}
@@ -149,7 +149,7 @@ export function TaskActionForm({
                   className="bg-card"
                 />
               </label>
-              <label className="col-span-2 space-y-1 text-xs font-medium text-muted-foreground">
+              <label className="space-y-1 text-xs font-medium text-muted-foreground min-[360px]:col-span-2">
                 Better details
                 <Textarea
                   value={details}
@@ -188,7 +188,7 @@ export function TaskActionForm({
           </p>
         )}
       </div>
-      <div className="sticky bottom-0 flex gap-2 border-t bg-card/95 px-5 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] backdrop-blur">
+      <div className="sticky bottom-0 flex gap-2 border-t bg-card/95 px-3 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur sm:px-5 sm:py-4">
         <Button variant="outline" className="flex-1" onClick={onBack} disabled={submitting}>
           Cancel
         </Button>

@@ -1,20 +1,43 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { createGoal, deleteGoal, fetchGoals, updateGoal, type GoalUpdatePayload } from "@/data/goals";
+import { createGoal, deleteGoal, fetchGoalEvents, fetchGoals, setGoalLifecycle, updateGoal, type GoalUpdatePayload } from "@/data/goals";
 import { upsertGoalPlan } from "@/data/goalPlans";
 import { useWorkspaceOwnerId } from "@/hooks/useOrbitSession";
 import type { GoalCapturePayload } from "@/types/forms";
 
 export function useGoals() {
-  return useQuery({ queryKey: ["goals"], queryFn: () => fetchGoals() });
+  const session = useWorkspaceOwnerId();
+  return useQuery({
+    queryKey: ["goals", session.ownerId],
+    queryFn: () => fetchGoals({ ownerId: session.ownerId }),
+    enabled: !session.isLoading && !!session.ownerId,
+  });
+}
+
+export function useGoalEvents(goalId: string | null | undefined) {
+  return useQuery({
+    queryKey: ["goal_events", goalId ?? ""],
+    queryFn: () => fetchGoalEvents(goalId as string),
+    enabled: !!goalId,
+  });
 }
 
 export function useStreamGoals(streamId: string) {
-  return useQuery({ queryKey: ["goals", "stream", streamId], queryFn: () => fetchGoals({ streamId }), enabled: !!streamId });
+  const session = useWorkspaceOwnerId();
+  return useQuery({
+    queryKey: ["goals", "stream", streamId, session.ownerId],
+    queryFn: () => fetchGoals({ streamId, ownerId: session.ownerId }),
+    enabled: !!streamId && !session.isLoading && !!session.ownerId,
+  });
 }
 
 export function useProjectGoals(projectId: string) {
-  return useQuery({ queryKey: ["goals", "project", projectId], queryFn: () => fetchGoals({ projectId }), enabled: !!projectId });
+  const session = useWorkspaceOwnerId();
+  return useQuery({
+    queryKey: ["goals", "project", projectId, session.ownerId],
+    queryFn: () => fetchGoals({ projectId, ownerId: session.ownerId }),
+    enabled: !!projectId && !session.isLoading && !!session.ownerId,
+  });
 }
 
 export function useCreateGoal() {
@@ -70,6 +93,28 @@ export function useDeleteGoal() {
       qc.invalidateQueries({ queryKey: ["goalPlan"] });
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["projects"] });
+    },
+  });
+}
+
+export function useSetGoalLifecycle() {
+  const qc = useQueryClient();
+  const session = useWorkspaceOwnerId();
+
+  return useMutation({
+    mutationFn: ({ goalId, status }: { goalId: string; status: "active" | "completed" }) => {
+      if (!session.ownerId || !session.currentUserId) throw new Error("You must be signed in.");
+      if (session.ownerId !== session.currentUserId) throw new Error("Only the workspace owner can change goal lifecycle.");
+      return setGoalLifecycle(
+        session.ownerId,
+        { userId: session.currentUserId, name: session.displayName, role: session.role },
+        goalId,
+        status,
+      );
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["goals"] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
 }

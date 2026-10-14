@@ -3,7 +3,7 @@ import { TaskCard } from "@/components/shared/TaskCard";
 import { SectionHeader } from "@/components/shared/SectionHeader";
 import type { TaskStatus } from "@/types/domain";
 
-const ACTIVE: TaskStatus[] = ["todo", "progress", "blocked"];
+const ACTIVE: TaskStatus[] = ["todo", "progress", "review", "blocked"];
 
 export function DelegatedList() {
   const { data, isLoading } = useTasks({ assignedToOthers: true, status: ACTIVE });

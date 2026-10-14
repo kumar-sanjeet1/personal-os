@@ -1,5 +1,5 @@
 import { supabase } from "@/lib/supabase";
-import type { Goal } from "@/types/domain";
+import type { Goal, GoalEvent } from "@/types/domain";
 import { dbGoalToUi, type GoalRowJoined } from "@/data/mapper";
 import { DEMO, demoFetchGoals } from "@/data/demo";
 import type { GoalCapturePayload } from "@/types/forms";
@@ -7,14 +7,47 @@ import type { Database } from "@/types/database";
 
 const GOAL_SELECT = `*, area:areas ( id, name, kind )` as const;
 
-export async function fetchGoals(filter?: { streamId?: string; projectId?: string }): Promise<Goal[]> {
+export async function fetchGoals(filter?: { streamId?: string; projectId?: string; ownerId?: string | null }): Promise<Goal[]> {
   if (DEMO) return demoFetchGoals();
-  let q = supabase.from("goals").select(GOAL_SELECT).order("target_date", { ascending: true, nullsFirst: false });
+  // The rollup view is additive. Fall back to legacy rows until the migration is deployed.
+  let q = (supabase as any).from("goals_with_rollup").select(GOAL_SELECT).order("target_date", { ascending: true, nullsFirst: false });
   if (filter?.streamId) q = q.eq("stream_id", filter.streamId);
   if (filter?.projectId) q = q.eq("project_id", filter.projectId);
-  const { data, error } = await q;
+  if (filter?.ownerId) q = q.eq("owner_id", filter.ownerId);
+  const rollupResult = await q;
+  if (!rollupResult.error) return (rollupResult.data as GoalRowJoined[]).map(dbGoalToUi);
+
+  let legacy = supabase.from("goals").select(GOAL_SELECT).order("target_date", { ascending: true, nullsFirst: false });
+  if (filter?.streamId) legacy = legacy.eq("stream_id", filter.streamId);
+  if (filter?.projectId) legacy = legacy.eq("project_id", filter.projectId);
+  if (filter?.ownerId) legacy = legacy.eq("owner_id", filter.ownerId);
+  const { data, error } = await legacy;
   if (error) throw new Error(`Failed to load goals: ${error.message}`);
   return (data as GoalRowJoined[]).map(dbGoalToUi);
+}
+
+export async function fetchGoalEvents(goalId: string): Promise<GoalEvent[]> {
+  if (DEMO) return [];
+  const { data, error } = await supabase
+    .from("goal_events")
+    .select("*")
+    .eq("goal_id", goalId)
+    .order("created_at", { ascending: false });
+  if (error) throw new Error(`Failed to load goal timeline: ${error.message}`);
+  return data.map((event) => ({
+    id: event.id,
+    goalId: event.goal_id,
+    entityPublicId: event.entity_public_id,
+    eventType: event.event_type,
+    note: event.note,
+    actorUserId: event.actor_user_id,
+    actorAgentKey: event.actor_agent_key,
+    actorName: event.actor_name,
+    actorRole: event.actor_role,
+    actorSource: event.actor_source,
+    source: event.source,
+    createdAt: event.created_at,
+  }));
 }
 
 async function resolveGoalAreaId(ownerId: string, payload: GoalCapturePayload): Promise<string> {
@@ -52,6 +85,7 @@ export async function createGoal(ownerId: string, payload: GoalCapturePayload): 
   if (DEMO) {
     const goal: Goal = {
       id: `demo-goal-${Date.now()}`,
+      publicId: `GL-${Date.now()}`,
       title: payload.title.trim(),
       area: payload.area,
       metric: payload.metric ?? null,
@@ -60,6 +94,11 @@ export async function createGoal(ownerId: string, payload: GoalCapturePayload): 
       targetDate: payload.targetDate ?? null,
       tags: payload.tags ?? [],
       progress: 0,
+      status: "active",
+      progressMode: payload.targetValue == null ? "task" : "metric",
+      completedAt: null,
+      completedByUserId: null,
+      rollup: { included: 0, completed: 0, blocked: 0, skipped: 0, excluded: 0, health: "empty" },
       streamId: payload.streamId ?? null,
       projectId: payload.projectId ?? null,
     };
@@ -80,6 +119,7 @@ export async function createGoal(ownerId: string, payload: GoalCapturePayload): 
       tags: payload.tags ?? [],
       stream_id: payload.streamId ?? null,
       project_id: payload.projectId ?? null,
+      progress_mode: payload.targetValue == null ? "task" : "metric",
     })
     .select(GOAL_SELECT)
     .single();
@@ -94,6 +134,7 @@ export type GoalUpdatePayload = {
   targetValue?: number | null;
   targetDate?: string | null;
   tags?: string[];
+  progressMode?: "metric" | "task";
 };
 
 export async function updateGoal(goalId: string, payload: GoalUpdatePayload): Promise<Goal> {
@@ -112,6 +153,7 @@ export async function updateGoal(goalId: string, payload: GoalUpdatePayload): Pr
   if (payload.targetValue !== undefined) patch.target_value = payload.targetValue;
   if (payload.targetDate !== undefined) patch.target_date = payload.targetDate;
   if (payload.tags !== undefined) patch.tags = payload.tags;
+  if (payload.progressMode !== undefined) patch.progress_mode = payload.progressMode;
 
   const { data, error } = await supabase
     .from("goals")
@@ -121,6 +163,46 @@ export async function updateGoal(goalId: string, payload: GoalUpdatePayload): Pr
     .maybeSingle();
   if (error) throw new Error(`Failed to update goal: ${error.message}`);
   if (!data) throw new Error("Failed to update goal: goal not found or no longer accessible.");
+  return dbGoalToUi(data as GoalRowJoined);
+}
+
+export async function setGoalLifecycle(
+  ownerId: string,
+  actor: { userId: string; name: string; role: string },
+  goalId: string,
+  status: "active" | "completed",
+): Promise<Goal> {
+  if (DEMO) {
+    const [goal] = await demoFetchGoals();
+    if (!goal) throw new Error("Goal not found.");
+    return { ...goal, status, completedAt: status === "completed" ? new Date().toISOString() : null };
+  }
+  const completedAt = status === "completed" ? new Date().toISOString() : null;
+  const { data, error } = await supabase
+    .from("goals")
+    .update({
+      status,
+      completed_at: completedAt,
+      completed_by_user_id: status === "completed" ? actor.userId : null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", goalId)
+    .eq("owner_id", ownerId)
+    .select(GOAL_SELECT)
+    .single();
+  if (error) throw new Error(`Failed to ${status === "completed" ? "complete" : "reopen"} goal: ${error.message}`);
+
+  const eventResult = await (supabase as any).from("goal_events").insert({
+    owner_id: ownerId,
+    goal_id: goalId,
+    event_type: status === "completed" ? "completed" : "reopened",
+    after_value: { status },
+    actor_user_id: actor.userId,
+    actor_name: actor.name,
+    actor_role: actor.role,
+    source: "pwa",
+  });
+  if (eventResult.error) throw new Error(`Goal changed, but history failed to save: ${eventResult.error.message}`);
   return dbGoalToUi(data as GoalRowJoined);
 }
 

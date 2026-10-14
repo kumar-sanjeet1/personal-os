@@ -29,6 +29,7 @@ INIT="$(json_post "$BASE/mcp" '{"jsonrpc":"2.0","id":1,"method":"initialize","pa
 node -e '
   const reply = JSON.parse(process.argv[1]);
   if (!reply.result?.capabilities?.tools || !reply.result?.serverInfo) process.exit(1);
+  if (!String(reply.result?.instructions || "").includes("brain_get_tool_guide")) process.exit(1);
   console.log(`  MCP initialized; protocol=${reply.result.protocolVersion}`);
 ' "$INIT"
 
@@ -39,8 +40,20 @@ node -e '
   const reply = JSON.parse(process.argv[1]);
   const tools = reply.result?.tools ?? [];
   if (!tools.some((tool) => tool.name === "brain_context")) process.exit(1);
+  if (!tools.some((tool) => tool.name === "brain_get_tool_guide")) process.exit(1);
+  if (!tools.every((tool) => tool.annotations && typeof tool.annotations.readOnlyHint === "boolean")) process.exit(1);
   console.log(`  MCP tools discovered: ${tools.length}`);
 ' "$TOOLS"
+
+GUIDE="$(json_post "$BASE/mcp" '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"brain_get_tool_guide","arguments":{"include_schemas":false}}}')"
+node -e '
+  const reply = JSON.parse(process.argv[1]);
+  const guide = reply.result?.structuredContent;
+  if (guide?.guideVersion !== 1 || guide?.catalogScope !== "permission-filtered") process.exit(1);
+  if (!Array.isArray(guide.tools) || !guide.tools.some((tool) => tool.name === "brain_context")) process.exit(1);
+  if (!guide.tools.every((tool) => tool.purpose && tool.whenToUse && tool.access && Array.isArray(tool.arguments))) process.exit(1);
+  console.log(`  MCP tool guide describes ${guide.tools.length} authorized tools`);
+' "$GUIDE"
 
 CALL="$(json_post "$BASE/mcp" '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"brain_get_goals","arguments":{}}}')"
 node -e '

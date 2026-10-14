@@ -3,6 +3,7 @@ import {
   BrainCircuit,
   BriefcaseBusiness,
   ClipboardList,
+  Archive,
   Inbox,
   LayoutDashboard,
   Target,
@@ -20,6 +21,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: "personal", label: "Personal", path: "/personal", icon: UserRound },
   { id: "goals", label: "Goals", path: "/goals", icon: Target },
   { id: "backlog", label: "Backlog", path: "/backlog", icon: Inbox },
+  { id: "completed", label: "Completed", path: "/completed", icon: Archive },
   { id: "people", label: "People", path: "/people", icon: UsersRound },
   { id: "reviews", label: "Reviews", path: "/reviews", icon: BarChart3 },
   { id: "brain", label: "Brain Inbox", path: "/brain", icon: BrainCircuit },
@@ -30,7 +32,7 @@ export const NAV_ITEMS: NavItem[] = [
  * Everything else lives in the "More" sheet so all 8 sections stay reachable.
  */
 export const MOBILE_MORE_ITEMS = NAV_ITEMS.filter((n) =>
-  ["workspace", "goals", "backlog", "people", "reviews", "brain"].includes(n.id),
+  ["workspace", "goals", "backlog", "completed", "people", "reviews", "brain"].includes(n.id),
 );
 
 export function navItemsForSession(isWorkspaceOwner = true): NavItem[] {
@@ -41,6 +43,6 @@ export function navItemsForSession(isWorkspaceOwner = true): NavItem[] {
 
 export function mobileMoreItemsForSession(isWorkspaceOwner = true): NavItem[] {
   return navItemsForSession(isWorkspaceOwner).filter((n) =>
-    ["workspace", "goals", "backlog", "people", "reviews", "brain"].includes(n.id),
+    ["workspace", "goals", "backlog", "completed", "people", "reviews", "brain"].includes(n.id),
   );
 }

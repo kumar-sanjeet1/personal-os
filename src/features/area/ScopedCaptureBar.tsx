@@ -12,12 +12,14 @@ export function ScopedCaptureBar({
   area,
   streamId,
   projectId,
+  goalId,
   placeholder,
 }: {
   reference: AssistantReference;
   area: "Work" | "Personal";
   streamId?: string | null;
   projectId?: string | null;
+  goalId?: string | null;
   placeholder: string;
 }) {
   const [title, setTitle] = useState("");
@@ -33,6 +35,7 @@ export function ScopedCaptureBar({
         area,
         streamId: streamId ?? null,
         projectId: projectId ?? null,
+        goalId: goalId ?? null,
         due: "today",
         priority: "Medium",
       });

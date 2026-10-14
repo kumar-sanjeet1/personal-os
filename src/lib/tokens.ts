@@ -11,6 +11,7 @@ import type { TaskStatus, TaskPriority } from "@/types/domain";
 export const STATUS_STYLES: Record<TaskStatus, string> = {
   todo: "bg-slate-100 text-slate-700",
   progress: "bg-blue-50 text-orbit-primary",
+  review: "bg-purple-50 text-purple-700",
   done: "bg-green-50 text-orbit-done",
   blocked: "bg-red-50 text-orbit-urgent",
   skipped: "bg-slate-100 text-slate-500 line-through",
@@ -19,6 +20,7 @@ export const STATUS_STYLES: Record<TaskStatus, string> = {
 export const STATUS_LABELS: Record<TaskStatus, string> = {
   todo: "To do",
   progress: "In progress",
+  review: "In review",
   done: "Done",
   blocked: "Blocked",
   skipped: "Skipped",

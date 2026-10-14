@@ -24,6 +24,7 @@ non-durable in-memory store — so verifying them is the core of this checklist.
 | `ORBIT_REQUIRE_PRODUCTION` | ⚪ existing | set to `1` | Makes `openclaw:verify` **fail** unless storage is Supabase. The deploy gate. |
 | `BRAIN_TOKEN` | ⚪ existing | yes (non-localhost) | Shared bearer secret; must equal the PWA's `VITE_BRAIN_TOKEN`. |
 | `ANTHROPIC_API_KEY` *or* `OPENCLAW_GATEWAY_URL`+`OPENCLAW_GATEWAY_TOKEN` | ⚪ existing | one required | Without a model provider, chat streams an "AI unavailable" error. |
+| `SARVAM_API_KEY` | ✅ voice | for voice chat | Server-only key for Saaras v3 transcription and Bulbul v3 read-aloud. |
 
 ---
 
@@ -40,34 +41,66 @@ grep -qE "^ANTHROPIC_API_KEY=.+" .env.openclaw \
   || { grep -qE "^OPENCLAW_GATEWAY_URL=.+" .env.openclaw && grep -qE "^OPENCLAW_GATEWAY_TOKEN=.+" .env.openclaw; } \
   && echo "✓ model provider configured" || echo "✗ no model provider"
 grep -qE "^ORBIT_REQUIRE_PRODUCTION=1" .env.openclaw && echo "✓ prod gate on" || echo "⚠ prod gate off"
+grep -qE "^SARVAM_API_KEY=.+" .env.openclaw && echo "✓ Sarvam voice configured" || echo "⚠ voice disabled"
 ```
 
 **PASS:** every `REQUIRED` var prints `✓`, a model provider is configured, and the prod
 gate is on. `BRAIN_TOKEN` is not the placeholder `replace-with-a-long-random-token`.
+For a voice-enabled release, the Sarvam check must also print `✓`.
 
 > Sanity: `SUPABASE_URL` should equal the PWA's `VITE_SUPABASE_URL`, and `BRAIN_TOKEN`
 > should equal the PWA's `VITE_BRAIN_TOKEN`, or chat/auth will fail.
 
-## 2. Install & build
+## 2. Apply the additive stability and conversation migrations
+
+Apply both files, in this order, to the same Supabase project used by the PWA:
+
+```text
+supabase/migrations/2026-07-31-stability-hardening-v1.sql
+supabase/migrations/2026-08-01-brain-conversations-v1.sql
+```
+
+Apply it before deploying the new server/client. It is additive and the prior
+application version ignores the new fields while the rollout is in progress.
+
+**PASS:** the migration finishes without errors and these read-only checks succeed:
+
+```sql
+select status, progress_mode, completed_at from public.goals limit 1;
+select task_included_count, task_completed_count, effective_progress
+from public.goals_with_rollup limit 1;
+select canonical_text, aliases from public.workspace_vocabulary limit 10;
+select task_scope, can_finalize_tasks from public.team_members limit 10;
+select actor_key, scope_key, summary from public.brain_conversations limit 10;
+select conversation_id, role, status from public.brain_messages limit 10;
+```
+
+Verify Arya and Kajal have `task_scope='all'` and
+`can_finalize_tasks=true`. Do not run automated mutation tests against this
+production workspace; use the separate seeded test workspace.
+
+## 3. Install, test, and build
 
 ```bash
 cd /opt/orbit-os
 npm ci
+npm run test:hardening
 npm run build   # tsc -b && vite build
 ```
 
 **PASS:** build exits 0, `dist/` is produced.
 
-## 3. Supabase dashboard — enable Realtime
+## 4. Supabase dashboard — enable Realtime
 
 In Supabase → Database → Replication (or Realtime), enable changes for:
 `tasks, task_events, goals, projects, milestones, streams, people, habits, habit_logs,
-notes, reviews, brain_proposals`.
+notes, reviews, brain_proposals, goal_events, team_members, workspace_vocabulary,
+brain_conversations, brain_messages`.
 
 **PASS:** the above tables are in the realtime publication. (Without this, PWA push-sync
 via `useRealtimeSync` won't fire — the app still works via refetch, but not instantly.)
 
-## 4. (Re)start the Brain service
+## 5. (Re)start the Brain service
 
 ```bash
 sudo systemctl restart orbit-brain     # systemd injects .env.openclaw via EnvironmentFile
@@ -82,7 +115,7 @@ sudo systemctl status orbit-brain --no-pager
 > the unit's `npm run brain` sees them. Only **manual** runs must use `openclaw:start`
 > (plain `npm run brain` from a shell does NOT load `.env.openclaw`).
 
-## 5. Verify keys are *working* (durable storage + auth + MCP)
+## 6. Verify keys are *working* (durable storage + auth + MCP)
 
 ```bash
 cd /opt/orbit-os
@@ -93,23 +126,25 @@ ORBIT_REQUIRE_PRODUCTION=1 npm run openclaw:verify
 tokens (401), MCP initializes, tools list, and a tool call returns a compliant envelope.
 With the prod gate on, the script **fails** the deploy if storage is not Supabase.
 
-### 5a. Live write → DB round-trip (proves the service-role key actually writes the real DB)
+### 6a. Read-only authoritative-context check
 
 ```bash
 TOKEN=$(grep '^BRAIN_TOKEN=' .env.openclaw | cut -d= -f2-)
 BASE="http://127.0.0.1:8787"
-NEW=$(curl -s -X POST "$BASE/api/tasks" -H "authorization: Bearer $TOKEN" \
-  -H 'content-type: application/json' -d '{"title":"deploy smoke test"}')
-echo "$NEW"                       # expect a real UUID id
-curl -s "$BASE/api/tasks" -H "authorization: Bearer $TOKEN" | grep -q "deploy smoke test" \
-  && echo "✓ task round-trips via API" || echo "✗ task not found"
+curl -sS -X POST "$BASE/api/brain/context-snapshot" \
+  -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"surface":"deploy_check","message":"What should I focus on?","context":{"timeZone":"Asia/Kolkata"}}'
 ```
 
-**PASS:** the created task has a UUID `id` and appears in the list. Confirm it is also
-visible in the **Supabase Table Editor** (`tasks`) and in the **PWA** within a few seconds
-(realtime). Then delete the smoke-test task from the Supabase Table Editor.
+**PASS:** the response has `meta.contextVersion=2`, `meta.source="supabase"`,
+and a non-empty authoritative context. After migration, `meta.warnings` must not
+contain `Goal rollup migration is not active`.
 
-### 5b. Chat streaming sanity (model provider working)
+Run task creation/completion and Arya/Kajal/Claude permission matrices only in
+the seeded test workspace. Never create a deploy smoke-test task in production.
+
+### 6b. Chat streaming sanity (model provider working)
 
 ```bash
 curl -sN -X POST "$BASE/api/brain/ai-sdk-chat" -H "authorization: Bearer $TOKEN" \
@@ -122,14 +157,21 @@ curl -sN -X POST "$BASE/api/brain/ai-sdk-chat" -H "authorization: Bearer $TOKEN"
 streaming). If it returns `{"type":"error","errorText":"AI unavailable..."}`, the model
 provider key is missing/invalid — fix before completing the deploy.
 
-## 6. PWA (client) env — build-time
+## 7. PWA (client) env — build-time
 
 The PWA bundle bakes in `VITE_*` vars at build time. Ensure the deployed build was built
 with: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_BRAIN_API_URL`, and
 `VITE_BRAIN_TOKEN` (= server `BRAIN_TOKEN`). No new client vars were added this release.
 
-**PASS:** opening the PWA → Brain drawer shows "Context synced", a message streams token
-by token, and confirming a draft card creates a task that appears in the list.
+**PASS:** opening the PWA → Brain drawer shows "Context synced" and "History synced",
+response phases update while the model works, a message streams token by token, and
+reopening the same scoped chat restores its recent messages. Confirming a draft card
+creates a task that appears in the list.
+
+Also verify on Android Chrome/PWA at 320–430px: Work, Goals, a goal detail,
+People, Workspace, the Brain drawer, keyboard-open composer, back navigation,
+and rotation. Voice must show transcript corrections before sending and allow
+Undo.
 
 ---
 
@@ -140,10 +182,14 @@ git log --oneline -5
 git revert <deploy-commit>      # or: git checkout <prev-tag> && npm ci && npm run build
 sudo systemctl restart orbit-brain
 ```
-The change is backward compatible: with `SUPABASE_*` unset the server reverts to the
-in-memory store, so a fast mitigation for a Supabase/key problem is to blank those vars
-(set `ORBIT_REQUIRE_PRODUCTION=0`) and restart — chat still streams; external state is
-just non-durable until fixed.
+The application code remains backward compatible if it must be reverted. The
+database migration is additive: leave its columns, tables, policies, and view in
+place during an application rollback. Do not drop them during an incident.
+
+Do not blank `SUPABASE_*` as a production mitigation; that would split Brain
+from the PWA source of truth. If Supabase is unavailable, keep
+`ORBIT_REQUIRE_PRODUCTION=1`, fail closed, and restore the previous application
+build while investigating.
 
 ## Known limitations (not blockers)
 

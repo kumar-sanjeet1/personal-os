@@ -64,6 +64,7 @@ import { formatDue, formatTime, formatEffort } from "@/lib/dateUtils";
 export const DB_STATUS_TO_UI: Record<TaskStatusDB, TaskStatus> = {
   todo: "todo",
   in_progress: "progress",
+  review: "review",
   done: "done",
   blocked: "blocked",
   skipped: "skipped",
@@ -72,6 +73,7 @@ export const DB_STATUS_TO_UI: Record<TaskStatusDB, TaskStatus> = {
 export const UI_STATUS_TO_DB: Record<TaskStatus, TaskStatusDB> = {
   todo: "todo",
   progress: "in_progress",
+  review: "review",
   done: "done",
   blocked: "blocked",
   skipped: "skipped",
@@ -103,7 +105,7 @@ export function uiPriorityToDb(p: TaskPriority): string {
 
 // --- joined-row shapes (TASK_SELECT etc. embed these) ------------------------
 type NamedRef = { id: string; name: string } | null;
-type TitledRef = { id: string; title: string } | null;
+type TitledRef = { id: string; public_id?: string | null; title: string } | null;
 
 export type TaskRowJoined = TaskRow & {
   stream?: ({ id: string; name: string; area?: { kind: string } | null }) | null;
@@ -114,12 +116,22 @@ export type TaskRowJoined = TaskRow & {
 
 export type GoalRowJoined = GoalRow & {
   area?: { id: string; name: string; kind: string } | null;
+  task_included_count?: number | null;
+  task_completed_count?: number | null;
+  task_blocked_count?: number | null;
+  task_skipped_count?: number | null;
+  task_excluded_count?: number | null;
+  effective_current_value?: number | null;
+  effective_target_value?: number | null;
+  effective_progress?: number | null;
+  rollup_health?: "completed" | "ready" | "blocked" | "empty" | "in_progress" | null;
 };
 
 // --- mappers -----------------------------------------------------------------
 export function dbTaskToUi(row: TaskRowJoined): Task {
   return {
     id: row.id,
+    publicId: row.public_id,
     title: row.title,
     description: row.description ?? null,
     // Area is the task's stream's area kind. A Personal task may live under a
@@ -140,6 +152,7 @@ export function dbTaskToUi(row: TaskRowJoined): Task {
     due: formatDue(row.due_at),
     time: formatTime(row.due_at),
     effort: formatEffort(row.effort_minutes),
+    effortMinutes: row.effort_minutes,
     status: DB_STATUS_TO_UI[row.status] ?? "todo",
     tag: row.tags?.[0],
     goal: row.goal?.title ?? undefined,
@@ -147,26 +160,53 @@ export function dbTaskToUi(row: TaskRowJoined): Task {
     streamId: row.stream_id,
     projectId: row.project_id,
     goalId: row.goal_id,
+    goalPublicId: row.goal?.public_id ?? null,
     assigneeId: row.assignee_id,
+    reviewRequestedAction:
+      row.review_requested_action === "complete" || row.review_requested_action === "skip"
+        ? row.review_requested_action
+        : null,
+    reviewNote: row.review_note ?? null,
+    reviewRequestedAt: row.review_requested_at ?? null,
+    reviewedAt: row.reviewed_at ?? null,
+    reviewedByUserId: row.reviewed_by_user_id ?? null,
+    completedByPersonId: row.completed_by_person_id ?? null,
+    completedByAgentKey: row.completed_by_agent_key ?? null,
+    contributesToGoal: row.contributes_to_goal ?? true,
   };
 }
 
 export function dbGoalToUi(row: GoalRowJoined): Goal {
-  const target = row.target_value ?? 0;
+  const target = row.effective_target_value ?? row.target_value ?? 0;
+  const current = row.effective_current_value ?? row.current_value;
   const progress =
-    target > 0 ? Math.max(0, Math.min(100, Math.round((row.current_value / target) * 100))) : 0;
+    row.effective_progress ??
+    (target > 0 ? Math.max(0, Math.min(100, Math.round((current / target) * 100))) : 0);
   const areaLabel =
     row.area?.kind === "work" ? "Work" : row.area?.kind === "personal" ? "Personal" : (row.area?.name ?? "");
   return {
     id: row.id,
+    publicId: row.public_id,
     title: row.title,
     area: areaLabel,
     metric: row.metric,
-    currentValue: row.current_value,
-    targetValue: row.target_value,
+    currentValue: current,
+    targetValue: row.effective_target_value ?? row.target_value,
     targetDate: row.target_date,
     tags: row.tags ?? [],
     progress,
+    status: row.status ?? "active",
+    progressMode: row.progress_mode ?? (row.target_value == null ? "task" : "metric"),
+    completedAt: row.completed_at ?? null,
+    completedByUserId: row.completed_by_user_id ?? null,
+    rollup: {
+      included: Number(row.task_included_count ?? 0),
+      completed: Number(row.task_completed_count ?? 0),
+      blocked: Number(row.task_blocked_count ?? 0),
+      skipped: Number(row.task_skipped_count ?? 0),
+      excluded: Number(row.task_excluded_count ?? 0),
+      health: row.rollup_health ?? (row.status === "completed" ? "completed" : "empty"),
+    },
     streamId: row.stream_id ?? null,
     projectId: row.project_id ?? null,
   };
@@ -461,6 +501,7 @@ export function dbEventToUi(row: TaskEventRow): TaskEvent {
   return {
     id: row.id,
     taskId: row.task_id,
+    entityPublicId: row.entity_public_id,
     eventType: row.event_type,
     note: row.note,
     source: row.source,

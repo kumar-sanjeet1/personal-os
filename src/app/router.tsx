@@ -27,11 +27,15 @@ const GoalDetail = lazy(() =>
 const BacklogPage = lazy(() =>
   import("@/features/backlog/BacklogPage").then((m) => ({ default: m.BacklogPage })),
 );
+const CompletedPage = lazy(() =>
+  import("@/features/completed/CompletedPage").then((m) => ({ default: m.CompletedPage })),
+);
 const PeoplePage = lazy(() => import("@/features/people/PeoplePage").then((m) => ({ default: m.PeoplePage })));
 const ReviewsPage = lazy(() =>
   import("@/features/reviews/ReviewsPage").then((m) => ({ default: m.ReviewsPage })),
 );
 const BrainPage = lazy(() => import("@/features/brain/BrainPage").then((m) => ({ default: m.BrainPage })));
+const TaskDeepLink = lazy(() => import("@/features/tasks/TaskDeepLink").then((m) => ({ default: m.TaskDeepLink })));
 const WorkspacePage = lazy(() =>
   import("@/features/workspace/WorkspacePage").then((m) => ({ default: m.WorkspacePage })),
 );
@@ -67,7 +71,9 @@ export const router = createBrowserRouter([
       { path: "personal/:streamId/:projectId", element: lazyPage(<OwnerOnlyRoute><ProjectDetail area="personal" /></OwnerOnlyRoute>) },
       { path: "goals", element: lazyPage(<GoalsPage />) },
       { path: "goals/:goalId", element: lazyPage(<GoalDetail />) },
+      { path: "tasks/:taskRef", element: lazyPage(<TaskDeepLink />) },
       { path: "backlog", element: lazyPage(<BacklogPage />) },
+      { path: "completed", element: lazyPage(<CompletedPage />) },
       { path: "people", element: lazyPage(<PeoplePage />) },
       { path: "reviews", element: lazyPage(<OwnerOnlyRoute><ReviewsPage /></OwnerOnlyRoute>) },
       { path: "brain", element: lazyPage(<BrainPage />) },

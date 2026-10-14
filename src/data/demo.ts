@@ -67,19 +67,22 @@ const projects: Project[] = [
   { id: "p-hiring", name: "Q3 Hiring", objective: "Two senior engineers", health: "attention", currentFocus: "Pipeline", targetDate: at(45), streamId: "s-operations" },
 ];
 
+const emptyGoalRollup = { included: 0, completed: 0, blocked: 0, skipped: 0, excluded: 0, health: "empty" as const };
 const goals: Goal[] = [
-  { id: "g-launch", title: "Launch Trip Mini", area: "Work", metric: "% complete", currentValue: 65, targetValue: 100, targetDate: at(30), tags: ["product"], progress: 65, streamId: null, projectId: null },
-  { id: "g-rev", title: "Reach ₹5L MRR", area: "Work", metric: "₹ (lakh)", currentValue: 2, targetValue: 5, targetDate: at(90), tags: ["revenue"], progress: 40, streamId: null, projectId: null },
-  { id: "g-fit", title: "Gym 4× / week", area: "Personal", metric: "sessions", currentValue: 3, targetValue: 4, targetDate: at(7), tags: ["health"], progress: 75, streamId: null, projectId: null },
-  { id: "g-read", title: "Read 12 books", area: "Personal", metric: "books", currentValue: 6, targetValue: 12, targetDate: at(200), tags: ["learning"], progress: 50, streamId: null, projectId: null },
+  { id: "g-launch", publicId: "GL-1", title: "Launch Trip Mini", area: "Work", metric: "% complete", currentValue: 65, targetValue: 100, targetDate: at(30), tags: ["product"], progress: 65, status: "active", progressMode: "metric", completedAt: null, completedByUserId: null, rollup: emptyGoalRollup, streamId: null, projectId: null },
+  { id: "g-rev", publicId: "GL-2", title: "Reach ₹5L MRR", area: "Work", metric: "₹ (lakh)", currentValue: 2, targetValue: 5, targetDate: at(90), tags: ["revenue"], progress: 40, status: "active", progressMode: "metric", completedAt: null, completedByUserId: null, rollup: emptyGoalRollup, streamId: null, projectId: null },
+  { id: "g-fit", publicId: "GL-3", title: "Gym 4× / week", area: "Personal", metric: "sessions", currentValue: 3, targetValue: 4, targetDate: at(7), tags: ["health"], progress: 75, status: "active", progressMode: "metric", completedAt: null, completedByUserId: null, rollup: emptyGoalRollup, streamId: null, projectId: null },
+  { id: "g-read", publicId: "GL-4", title: "Read 12 books", area: "Personal", metric: "books", currentValue: 6, targetValue: 12, targetDate: at(200), tags: ["learning"], progress: 50, status: "active", progressMode: "metric", completedAt: null, completedByUserId: null, rollup: emptyGoalRollup, streamId: null, projectId: null },
 ];
 
 // --- mutable stores ----------------------------------------------------------
 type Seed = Partial<Task> & { id: string; title: string; status: Task["status"] };
+let taskPublicSeq = 1;
 function mkTask(s: Seed): Task {
   const dueAt = s.dueAt ?? null;
   return {
     id: s.id,
+    publicId: s.publicId ?? `TS-${taskPublicSeq++}`,
     title: s.title,
     description: s.description ?? null,
     area: s.streamId ? "Work" : "Personal",
@@ -98,6 +101,7 @@ function mkTask(s: Seed): Task {
     streamId: s.streamId ?? null,
     projectId: s.projectId ?? null,
     goalId: s.goalId ?? null,
+    goalPublicId: s.goalPublicId ?? goals.find((goal) => goal.id === s.goalId)?.publicId ?? null,
     assigneeId: s.assigneeId ?? null,
   };
 }
@@ -277,6 +281,7 @@ export function demoFetchTasks(filters: TaskFilters = {}): Promise<Task[]> {
   if (filters.status?.length) list = list.filter((t) => filters.status!.includes(t.status));
   if (filters.projectId) list = list.filter((t) => t.projectId === filters.projectId);
   if (filters.streamId) list = list.filter((t) => t.streamId === filters.streamId);
+  if (filters.goalId) list = list.filter((t) => t.goalId === filters.goalId);
   if (filters.area) list = list.filter((t) => t.area === filters.area);
   if (filters.assignedToOthers) list = list.filter((t) => !!t.assigneeId);
   if (filters.backlog) list = list.filter((t) => !t.dueAt && t.status !== "done");
@@ -332,6 +337,7 @@ export function demoCreateTask(payload: CapturePayload): Promise<Task> {
     projectId: project?.id ?? null,
     project: project?.name ?? "",
     goalId: goal?.id ?? null,
+    goalPublicId: goal?.publicId ?? null,
     goal: goal?.title,
     effort: payload.effortMinutes ? formatEffort(payload.effortMinutes) : "",
   });

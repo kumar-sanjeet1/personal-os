@@ -3,10 +3,15 @@ import { useMutation, useQuery, useQueryClient, type QueryKey } from "@tanstack/
 import {
   fetchTasks,
   fetchTaskById,
+  fetchTaskByReference,
   fetchTaskEvents,
   completeTask,
   blockTask,
   skipTask,
+  startTask,
+  requestTaskReview,
+  approveTaskReview,
+  sendBackTask,
   rescheduleTask,
   updateTaskFields,
   addTaskNote,
@@ -39,6 +44,15 @@ export function useTask(id: string | null | undefined) {
     queryKey: [...taskKeys.detail(id ?? ""), actor.ownerId, actor.currentUserId] as const,
     queryFn: () => fetchTaskById(id as string),
     enabled: !!id && !actor.isLoading && !!actor.ownerId,
+  });
+}
+
+export function useTaskByReference(reference: string | null | undefined) {
+  const actor = useWorkspaceOwnerId();
+  return useQuery({
+    queryKey: [...taskKeys.detail(reference ?? ""), "reference", actor.ownerId, actor.currentUserId] as const,
+    queryFn: () => fetchTaskByReference(reference as string, actor.ownerId),
+    enabled: !!reference && !actor.isLoading && !!actor.ownerId,
   });
 }
 
@@ -101,6 +115,47 @@ function useTaskStatusMutation(
 export const useCompleteTask = () => useTaskStatusMutation(completeTask, "done");
 export const useBlockTask = () => useTaskStatusMutation(blockTask, "blocked");
 export const useSkipTask = () => useTaskStatusMutation(skipTask, "skipped");
+export const useStartTask = () => useTaskStatusMutation(startTask, "progress");
+
+export function useRequestTaskReview() {
+  const qc = useQueryClient();
+  const session = useWorkspaceOwnerId();
+  return useMutation({
+    mutationFn: ({ id, action, note }: { id: string; action: "complete" | "skip"; note?: string }) =>
+      requestTaskReview(id, action, note, workspaceActor(session)),
+    onSuccess: (_data, { id }) => {
+      qc.invalidateQueries({ queryKey: taskKeys.all });
+      qc.invalidateQueries({ queryKey: taskKeys.events(id) });
+    },
+  });
+}
+
+export function useApproveTaskReview() {
+  const qc = useQueryClient();
+  const session = useWorkspaceOwnerId();
+  return useMutation({
+    mutationFn: ({ task, note }: { task: Pick<Task, "id" | "reviewRequestedAction" | "assigneeId" | "completedByAgentKey">; note?: string }) =>
+      approveTaskReview(task, note, workspaceActor(session)),
+    onSuccess: (_data, { task }) => {
+      qc.invalidateQueries({ queryKey: taskKeys.all });
+      qc.invalidateQueries({ queryKey: taskKeys.events(task.id) });
+      qc.invalidateQueries({ queryKey: ["goals"] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
+    },
+  });
+}
+
+export function useSendBackTask() {
+  const qc = useQueryClient();
+  const session = useWorkspaceOwnerId();
+  return useMutation({
+    mutationFn: ({ id, note }: { id: string; note?: string }) => sendBackTask(id, note, workspaceActor(session)),
+    onSuccess: (_data, { id }) => {
+      qc.invalidateQueries({ queryKey: taskKeys.all });
+      qc.invalidateQueries({ queryKey: taskKeys.events(id) });
+    },
+  });
+}
 
 export function useRescheduleTask() {
   const qc = useQueryClient();

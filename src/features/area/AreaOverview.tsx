@@ -10,7 +10,7 @@ import { TaskCard } from "@/components/shared/TaskCard";
 import { TaskListSkeleton } from "@/components/shared/TaskCardSkeleton";
 import { StreamTile } from "@/features/area/StreamTile";
 
-const OPEN_STATUSES = ["todo", "progress", "blocked"] as const;
+const OPEN_STATUSES = ["todo", "progress", "review", "blocked"] as const;
 
 export function AreaOverview({ area }: { area: "work" | "personal" }) {
   const base = area === "work" ? "/work" : "/personal";

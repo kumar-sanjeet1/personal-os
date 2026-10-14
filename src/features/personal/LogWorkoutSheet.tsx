@@ -83,6 +83,8 @@ export function LogWorkoutSheet({
       <SheetContent
         side="bottom"
         className="max-h-[92svh] p-0"
+        accessibleTitle="Log workout"
+        accessibleDescription="Record exercises, sets, repetitions, and weights for this workout."
         hideClose
         swipeToClose
         onSwipeClose={() => onOpenChange(false)}

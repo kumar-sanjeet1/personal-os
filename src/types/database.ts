@@ -9,7 +9,7 @@
 
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
-export type TaskStatusDB = "todo" | "in_progress" | "done" | "blocked" | "skipped";
+export type TaskStatusDB = "todo" | "in_progress" | "review" | "done" | "blocked" | "skipped";
 export type SourceChannel = "pwa" | "pwa_chat" | "mcp" | "external_api" | "import" | "system";
 export type ProposalStatusDB = "pending" | "approved" | "rejected";
 export type WorkspaceProposalStatusDB = "needs_review" | "discussing" | "approved" | "rejected" | "converted";
@@ -30,9 +30,9 @@ export interface Database {
         Relationships: [];
       };
       team_members: {
-        Row: { id: string; owner_id: string; user_id: string; role: string; can_write: boolean; active: boolean; created_at: string };
-        Insert: { id?: string; owner_id: string; user_id: string; role?: string; can_write?: boolean; active?: boolean; created_at?: string };
-        Update: { id?: string; owner_id?: string; user_id?: string; role?: string; can_write?: boolean; active?: boolean; created_at?: string };
+        Row: { id: string; owner_id: string; user_id: string; role: string; can_write: boolean; active: boolean; task_scope: "assigned" | "all"; can_finalize_tasks: boolean; created_at: string };
+        Insert: { id?: string; owner_id: string; user_id: string; role?: string; can_write?: boolean; active?: boolean; task_scope?: "assigned" | "all"; can_finalize_tasks?: boolean; created_at?: string };
+        Update: { id?: string; owner_id?: string; user_id?: string; role?: string; can_write?: boolean; active?: boolean; task_scope?: "assigned" | "all"; can_finalize_tasks?: boolean; created_at?: string };
         Relationships: [];
       };
       chat_threads: {
@@ -66,9 +66,21 @@ export interface Database {
         Relationships: [];
       };
       goals: {
-        Row: { id: string; owner_id: string; area_id: string; title: string; metric: string | null; current_value: number; target_value: number | null; target_date: string | null; tags: string[]; stream_id: string | null; project_id: string | null; created_at: string; updated_at: string };
-        Insert: { id?: string; owner_id: string; area_id: string; title: string; metric?: string | null; current_value?: number; target_value?: number | null; target_date?: string | null; tags?: string[]; stream_id?: string | null; project_id?: string | null; created_at?: string; updated_at?: string };
-        Update: { id?: string; owner_id?: string; area_id?: string; title?: string; metric?: string | null; current_value?: number; target_value?: number | null; target_date?: string | null; tags?: string[]; stream_id?: string | null; project_id?: string | null; created_at?: string; updated_at?: string };
+        Row: { id: string; public_id: string; owner_id: string; area_id: string; title: string; metric: string | null; current_value: number; target_value: number | null; target_date: string | null; tags: string[]; stream_id: string | null; project_id: string | null; status: "active" | "completed"; progress_mode: "metric" | "task"; completed_at: string | null; completed_by_user_id: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; public_id?: string; owner_id: string; area_id: string; title: string; metric?: string | null; current_value?: number; target_value?: number | null; target_date?: string | null; tags?: string[]; stream_id?: string | null; project_id?: string | null; status?: "active" | "completed"; progress_mode?: "metric" | "task"; completed_at?: string | null; completed_by_user_id?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; area_id?: string; title?: string; metric?: string | null; current_value?: number; target_value?: number | null; target_date?: string | null; tags?: string[]; stream_id?: string | null; project_id?: string | null; status?: "active" | "completed"; progress_mode?: "metric" | "task"; completed_at?: string | null; completed_by_user_id?: string | null; created_at?: string; updated_at?: string };
+        Relationships: [];
+      };
+      goal_events: {
+        Row: { id: string; owner_id: string; goal_id: string; entity_public_id: string | null; event_type: string; note: string | null; before_value: Json | null; after_value: Json | null; actor_user_id: string | null; actor_agent_key: string | null; actor_name: string | null; actor_role: string | null; actor_source: SourceChannel | null; source: SourceChannel; created_at: string };
+        Insert: { id?: string; owner_id: string; goal_id: string; entity_public_id?: string | null; event_type: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; actor_user_id?: string | null; actor_agent_key?: string | null; actor_name?: string | null; actor_role?: string | null; actor_source?: SourceChannel | null; source?: SourceChannel; created_at?: string };
+        Update: { id?: string; owner_id?: string; goal_id?: string; entity_public_id?: string | null; event_type?: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; actor_user_id?: string | null; actor_agent_key?: string | null; actor_name?: string | null; actor_role?: string | null; actor_source?: SourceChannel | null; source?: SourceChannel; created_at?: string };
+        Relationships: [];
+      };
+      workspace_entity_counters: {
+        Row: { owner_id: string; entity_type: "task" | "goal"; last_value: number; updated_at: string };
+        Insert: { owner_id: string; entity_type: "task" | "goal"; last_value?: number; updated_at?: string };
+        Update: { owner_id?: string; entity_type?: "task" | "goal"; last_value?: number; updated_at?: string };
         Relationships: [];
       };
       milestones: {
@@ -78,9 +90,9 @@ export interface Database {
         Relationships: [];
       };
       tasks: {
-        Row: { id: string; owner_id: string; project_id: string | null; stream_id: string | null; goal_id: string | null; assignee_id: string | null; title: string; description: string | null; status: TaskStatusDB; priority: string; due_at: string | null; effort_minutes: number | null; recurrence: Json | null; flexibility: string; tags: string[]; embedding: string | null; created_at: string; updated_at: string };
-        Insert: { id?: string; owner_id: string; project_id?: string | null; stream_id?: string | null; goal_id?: string | null; assignee_id?: string | null; title: string; description?: string | null; status?: TaskStatusDB; priority?: string; due_at?: string | null; effort_minutes?: number | null; recurrence?: Json | null; flexibility?: string; tags?: string[]; embedding?: string | null; created_at?: string; updated_at?: string };
-        Update: { id?: string; owner_id?: string; project_id?: string | null; stream_id?: string | null; goal_id?: string | null; assignee_id?: string | null; title?: string; description?: string | null; status?: TaskStatusDB; priority?: string; due_at?: string | null; effort_minutes?: number | null; recurrence?: Json | null; flexibility?: string; tags?: string[]; embedding?: string | null; created_at?: string; updated_at?: string };
+        Row: { id: string; public_id: string; owner_id: string; project_id: string | null; stream_id: string | null; goal_id: string | null; assignee_id: string | null; title: string; description: string | null; status: TaskStatusDB; priority: string; due_at: string | null; effort_minutes: number | null; recurrence: Json | null; flexibility: string; tags: string[]; embedding: string | null; contributes_to_goal: boolean; review_requested_action: string | null; review_note: string | null; review_requested_at: string | null; reviewed_at: string | null; reviewed_by_user_id: string | null; completed_by_person_id: string | null; completed_by_agent_key: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; public_id?: string; owner_id: string; project_id?: string | null; stream_id?: string | null; goal_id?: string | null; assignee_id?: string | null; title: string; description?: string | null; status?: TaskStatusDB; priority?: string; due_at?: string | null; effort_minutes?: number | null; recurrence?: Json | null; flexibility?: string; tags?: string[]; embedding?: string | null; contributes_to_goal?: boolean; review_requested_action?: string | null; review_note?: string | null; review_requested_at?: string | null; reviewed_at?: string | null; reviewed_by_user_id?: string | null; completed_by_person_id?: string | null; completed_by_agent_key?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; owner_id?: string; project_id?: string | null; stream_id?: string | null; goal_id?: string | null; assignee_id?: string | null; title?: string; description?: string | null; status?: TaskStatusDB; priority?: string; due_at?: string | null; effort_minutes?: number | null; recurrence?: Json | null; flexibility?: string; tags?: string[]; embedding?: string | null; contributes_to_goal?: boolean; review_requested_action?: string | null; review_note?: string | null; review_requested_at?: string | null; reviewed_at?: string | null; reviewed_by_user_id?: string | null; completed_by_person_id?: string | null; completed_by_agent_key?: string | null; created_at?: string; updated_at?: string };
         Relationships: [];
       };
       habits: {
@@ -108,9 +120,9 @@ export interface Database {
         Relationships: [];
       };
       task_events: {
-        Row: { id: string; owner_id: string; task_id: string; event_type: string; note: string | null; before_value: Json | null; after_value: Json | null; source: SourceChannel; actor_user_id: string | null; actor_agent_key: string | null; actor_name: string | null; actor_role: string | null; actor_source: SourceChannel | null; created_at: string };
-        Insert: { id?: string; owner_id: string; task_id: string; event_type: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; actor_user_id?: string | null; actor_agent_key?: string | null; actor_name?: string | null; actor_role?: string | null; actor_source?: SourceChannel | null; created_at?: string };
-        Update: { id?: string; owner_id?: string; task_id?: string; event_type?: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; actor_user_id?: string | null; actor_agent_key?: string | null; actor_name?: string | null; actor_role?: string | null; actor_source?: SourceChannel | null; created_at?: string };
+        Row: { id: string; owner_id: string; task_id: string; entity_public_id: string | null; event_type: string; note: string | null; before_value: Json | null; after_value: Json | null; source: SourceChannel; actor_user_id: string | null; actor_agent_key: string | null; actor_name: string | null; actor_role: string | null; actor_source: SourceChannel | null; created_at: string };
+        Insert: { id?: string; owner_id: string; task_id: string; entity_public_id?: string | null; event_type: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; actor_user_id?: string | null; actor_agent_key?: string | null; actor_name?: string | null; actor_role?: string | null; actor_source?: SourceChannel | null; created_at?: string };
+        Update: { id?: string; owner_id?: string; task_id?: string; entity_public_id?: string | null; event_type?: string; note?: string | null; before_value?: Json | null; after_value?: Json | null; source?: SourceChannel; actor_user_id?: string | null; actor_agent_key?: string | null; actor_name?: string | null; actor_role?: string | null; actor_source?: SourceChannel | null; created_at?: string };
         Relationships: [];
       };
       reviews: {

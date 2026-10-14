@@ -40,6 +40,7 @@ export function useBrainContext(): BrainContext {
         displayName: actor.displayName,
         role: actor.role,
         isWorkspaceOwner: actor.ownerId === actor.currentUserId,
+        taskScope: actor.taskScope,
       });
       const focusedTasks = focusedReference
         ? allTasks.filter((task) => {
@@ -61,6 +62,8 @@ export function useBrainContext(): BrainContext {
         : [];
       const toTaskContext = (task: Task) => ({
         id: task.id,
+        publicId: task.publicId,
+        url: `${window.location.origin}/tasks/${task.publicId}`,
         title: task.title,
         description: task.description ?? null,
         status: task.status,
@@ -95,6 +98,8 @@ export function useBrainContext(): BrainContext {
           workspaceOwnerId: actor.ownerId,
           canWrite: actor.canWrite,
           isWorkspaceOwner: actor.ownerId === actor.currentUserId,
+          taskScope: actor.taskScope,
+          canFinalizeTasks: actor.canFinalizeTasks,
         },
         focusedReference,
         sourceStatus: {
@@ -116,6 +121,8 @@ export function useBrainContext(): BrainContext {
         projects: (projects.data ?? []).map((p) => ({ id: p.id, name: p.name, streamId: p.streamId })),
         goals: (goals.data ?? []).map((g) => ({
           id: g.id,
+          publicId: g.publicId,
+          url: `${window.location.origin}/goals/${g.publicId}`,
           title: g.title,
           area: String(g.area),
           streamId: g.streamId,
@@ -123,6 +130,11 @@ export function useBrainContext(): BrainContext {
           metric: g.metric,
           targetValue: g.targetValue,
           targetDate: g.targetDate,
+          currentValue: g.currentValue,
+          progress: g.progress,
+          status: g.status,
+          progressMode: g.progressMode,
+          rollup: g.rollup,
         })),
         people: (people.data ?? []).map((p) => ({
           id: p.id,
@@ -144,6 +156,8 @@ export function useBrainContext(): BrainContext {
         focusedTasks: focusedTasks.slice(0, 60).map(toTaskContext),
         focusedGoals: focusedGoals.slice(0, 30).map((g) => ({
           id: g.id,
+          publicId: g.publicId,
+          url: `${window.location.origin}/goals/${g.publicId}`,
           title: g.title,
           area: String(g.area),
           streamId: g.streamId,
@@ -151,6 +165,11 @@ export function useBrainContext(): BrainContext {
           metric: g.metric,
           targetValue: g.targetValue,
           targetDate: g.targetDate,
+          currentValue: g.currentValue,
+          progress: g.progress,
+          status: g.status,
+          progressMode: g.progressMode,
+          rollup: g.rollup,
         })),
         focusedGoalPlan: focusedGoalPlan.data
           ? { goalId: focusedGoalPlan.data.goalId, contentMd: focusedGoalPlan.data.contentMd }
@@ -164,6 +183,8 @@ export function useBrainContext(): BrainContext {
       actor.role,
       actor.ownerId,
       actor.canWrite,
+      actor.taskScope,
+      actor.canFinalizeTasks,
       streams.data,
       streams.isSuccess,
       projects.data,
